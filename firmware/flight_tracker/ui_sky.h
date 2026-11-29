@@ -7,6 +7,9 @@
 struct Cloud { int16_t x, yc, w; uint8_t n; int8_t px[4], py[4]; uint8_t pr[4]; };
 
 struct Sky {
+  // where it is on screen (set by the layout)
+  int   y0 = MENU_H, h = 92;
+  bool  caption = false;            // flight caption drawn over the sky (flyover)
   // inputs
   int   minute = 720;               // local time, minutes since midnight
   int   sunrise = 390, sunset = 1080;
@@ -15,8 +18,8 @@ struct Sky {
   int   windDir = 270;
   float moonPhase = 0.5;            // 0 new, 0.5 full
   // derived
-  RGB   row[SKY_H];
-  uint8_t hazeRow[SKY_H];
+  RGB   row[SKY_MAXH];
+  uint8_t hazeRow[SKY_MAXH];
   RGB   hazeCol;
   int   starA = 0;
   bool  sunUp = false, moonUp = false;
@@ -37,10 +40,19 @@ struct Sky {
 
 uint8_t skyline[SCR_W], skyKind[SCR_W];
 
+// Caption (flight number etc.) drawn over the sky during a flyover
+const int CAP_H = 36;
+GFXcanvas1 capCanvas(SCR_W, CAP_H);
+static inline bool capBit(int x, int y) {
+  if (x < 0 || y < 0 || x >= SCR_W || y >= CAP_H) return false;
+  return capCanvas.getBuffer()[y * ((SCR_W + 7) / 8) + (x >> 3)] & (0x80 >> (x & 7));
+}
+
 struct SkyPlane {
   bool on = false;
   int x = 0, y = 0;                 // top-left, sky coordinates
   uint8_t spr = 0;
+  int sc = 1;                       // 2 = big (flyover)
   bool flip = false;                // true = flying left
   uint16_t pal[8];
   bool lights = false;
@@ -72,7 +84,7 @@ void buildSkyline() {
 
 static void makeClouds() {
   int n = sky.overcast || sky.rain ? 7 : min(7, sky.cloud / 14);
-  int key = n * 100 + sky.code;
+  int key = n * 100 + sky.code + sky.h * 10000;
   if (key == sky.cloudKey) return;
   sky.cloudKey = key;
   sky.nCloud = n;
@@ -82,7 +94,7 @@ static void makeClouds() {
     Cloud &c = sky.cl[i];
     c.w = 30 + rnd(46);
     c.x = (i * (SCR_W + 100)) / max(n, 1) + rnd(40);
-    c.yc = 12 + rnd(SKY_H - 46);
+    c.yc = 12 + rnd(max(4, sky.h - 46));
     c.n = 3 + rnd(2);
     for (int k = 0; k < c.n; k++) {
       c.px[k] = (int8_t)(c.w * (k + 0.5f) / c.n);
@@ -136,8 +148,8 @@ void computeSky() {
 
   int greyMix = sky.rain ? 200 : sky.overcast ? 150 : sky.cloud > 60 ? 70 : 0;
   int darken = sky.rain >= 2 ? 170 : sky.rain ? 200 : 256;
-  for (int y = 0; y < SKY_H; y++) {
-    int t = y * 256 / (SKY_H - 1);
+  for (int y = 0; y < sky.h; y++) {
+    int t = y * 256 / (sky.h - 1);
     t = t * t / 256 + t / 4;
     if (t > 256) t = 256;
     RGB col = mixc(top, bot, t);
@@ -152,7 +164,7 @@ void computeSky() {
   int haze = sky.aqi > 100 ? min(170, (sky.aqi - 100) * 9 / 10) : 0;
   sky.hazeCol = mixc({ 60, 52, 52 }, { 206, 186, 150 }, (int)(sky.daylight * 256));
   if (sky.fog) { haze = max(haze, 190); sky.hazeCol = mixc({ 42, 44, 54 }, { 196, 198, 200 }, (int)(sky.daylight * 256)); }
-  for (int y = 0; y < SKY_H; y++) sky.hazeRow[y] = haze * (90 + 166 * y / SKY_H) / 256;
+  for (int y = 0; y < sky.h; y++) sky.hazeRow[y] = haze * (90 + 166 * y / sky.h) / 256;
 
   // sun
   sky.sunUp = m > sr - 8 && m < ss + 8;
@@ -160,7 +172,7 @@ void computeSky() {
     float f = clampf((m - sr) / (float)(ss - sr), 0, 1);
     float h = sinf(PI * f);
     sky.sunX = 24 + (int)(f * 272);
-    sky.sunY = (SKY_H - 22) - (int)(h * (SKY_H - 40));
+    sky.sunY = (sky.h - 22) - (int)(h * (sky.h - 40));
     sky.sunCol = mixc({ 255, 140, 60 }, { 255, 246, 220 }, (int)(clampf(h * 2.2f, 0, 1) * 256));
     sky.sunDim = sky.rain || sky.overcast ? 215 : sky.fog ? 170 : sky.cloud > 50 ? 90 : 0;
   }
@@ -171,7 +183,7 @@ void computeSky() {
   if (sky.moonUp) {
     float f = into / (float)span;
     sky.moonX = 24 + (int)(f * 272);
-    sky.moonY = (SKY_H - 26) - (int)(sinf(PI * f) * (SKY_H - 44));
+    sky.moonY = (sky.h - 26) - (int)(sinf(PI * f) * (sky.h - 44));
   }
   sky.moonPhase = moonPhaseNow();
 
@@ -251,14 +263,14 @@ void setSkyPlane(int spr, bool flip, uint16_t tail, uint16_t tailAccent, bool no
 // ---------------- one pixel of sky ----------------
 static inline RGB skyPixel(int x, int y) {
   RGB c = sky.row[y];
-  int gh = skyline[x];
-  if (y >= SKY_H - gh) {                                   // buildings and trees
+  int gh = sky.h >= 90 ? skyline[x] : skyline[x] * sky.h / 90;
+  if (y >= sky.h - gh) {                                   // buildings and trees
     c = sky.groundCol;
-    if (skyKind[x] == 2 && y == SKY_H - gh && sky.night && ((sky.animT / 700) & 1)) c = { 255, 40, 40 };
+    if (skyKind[x] == 2 && y == sky.h - gh && sky.night && ((sky.animT / 700) & 1)) c = { 255, 40, 40 };
     else if (skyKind[x] == 1 && sky.night && (x % 3 == 1) && (y % 3 == 1) && (hash32(x * 131 + y * 977) % 5 == 0))
       c = { 255, 205, 110 };
   } else {
-    if (sky.starA && y < SKY_H - 20) {
+    if (sky.starA && y < sky.h - 20) {
       uint32_t h = hash32(x * 7919 + y * 104729);
       if ((h & 1023) < 2) {
         int b = 110 + ((h >> 12) + sky.animT / 160) % 146;
@@ -307,11 +319,11 @@ static inline RGB skyPixel(int x, int y) {
     }
   }
   // contrail behind the plane
-  if (sp.on && sp.trailLen > 0 && (y == sp.trailY || y == sp.trailY + 1)) {
+  if (sp.on && sp.trailLen > 0 && y >= sp.trailY && y <= sp.trailY + sp.sc) {
     const SpriteDef &s = SPRITES[sp.spr];
-    int d = sp.flip ? x - (sp.x + s.w) : sp.x - x;
+    int d = sp.flip ? x - (sp.x + s.w * sp.sc) : sp.x - x;
     if (d >= 0 && d < sp.trailLen) {
-      int a = (sp.trailLen - d) * (y == sp.trailY ? 190 : 90) / sp.trailLen;
+      int a = (sp.trailLen - d) * (y < sp.trailY + sp.sc ? 190 : 90) / sp.trailLen;
       c = mixc(c, { 250, 250, 255 }, a);
     }
   }
@@ -319,7 +331,9 @@ static inline RGB skyPixel(int x, int y) {
   if (sp.on) {
     const SpriteDef &s = SPRITES[sp.spr];
     int lx = x - sp.x, ly = y - sp.y;
-    if (lx >= 0 && ly >= 0 && lx < s.w && ly < s.h) {
+    if (lx >= 0 && ly >= 0 && lx < s.w * sp.sc && ly < s.h * sp.sc) {
+      lx /= sp.sc;
+      ly /= sp.sc;
       int sx = sp.flip ? s.w - 1 - lx : lx;
       uint8_t i = sprPix(s, sx, ly);
       if (i == 7 && ((sp.t / 60) & 1)) i = 0;              // spinning rotor / propeller
@@ -337,16 +351,20 @@ static inline RGB skyPixel(int x, int y) {
     uint32_t h = hash32(col * 2654435761u);
     if (sky.snow) {
       int fx = col * spc + (int)(sinf(sky.animT / 700.0f + col) * 2) + 4;
-      int head = (int)((sky.animT / 40 + h % 300) % (SKY_H + 10)) - 5;
+      int head = (int)((sky.animT / 40 + h % 300) % (sky.h + 10)) - 5;
       if (x == fx && (y == head || y == head - 37 || y == head + 41)) c = { 255, 255, 255 };
     } else if (x == col * spc + (int)(h % spc)) {
       int len = sky.rain >= 2 ? 7 : 5;
-      int head = (int)((sky.animT / 7 + h % 300) % (SKY_H + 16)) - 8;
+      int head = (int)((sky.animT / 7 + h % 300) % (sky.h + 16)) - 8;
       if (y <= head && y > head - len) c = mixc(c, sky.night ? RGB{ 110, 120, 150 } : RGB{ 200, 214, 236 }, 150);
     }
   }
   if (sky.flash) c = mixc(c, { 255, 255, 255 }, 150);
   if (sky.hazeRow[y]) c = mixc(c, sky.hazeCol, sky.hazeRow[y]);
+  if (sky.caption && y < CAP_H) {
+    if (capBit(x, y)) c = { 255, 255, 255 };
+    else if (capBit(x - 1, y - 1) || capBit(x - 2, y - 1)) c = mixc(c, { 0, 0, 0 }, 170);
+  }
   return c;
 }
 
@@ -354,9 +372,9 @@ void renderSkyRect(Sink &s, int x0, int y0, int w, int h) {
   if (x0 < 0) { w += x0; x0 = 0; }
   if (y0 < 0) { h += y0; y0 = 0; }
   if (x0 + w > SCR_W) w = SCR_W - x0;
-  if (y0 + h > SKY_H) h = SKY_H - y0;
+  if (y0 + h > sky.h) h = sky.h - y0;
   if (w <= 0 || h <= 0) return;
-  s.begin(x0, SKY_Y + y0, w, h);
+  s.begin(x0, sky.y0 + y0, w, h);
   for (int y = y0; y < y0 + h; y++) {
     for (int x = 0; x < w; x++) lineBuf[x] = to565(skyPixel(x0 + x, y));
     s.row(lineBuf, w);

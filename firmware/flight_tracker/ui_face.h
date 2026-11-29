@@ -46,7 +46,7 @@ Expr makeExpr(int m) {
     case M_WOW:        e.L = e.R = E(52, 60); e.mouth = MO_O; e.fx = FX_SPARK; e.speed = 16; break;
     case M_STAR:       e.gL = e.gR = G_STAR; e.L = e.R = E(58, 58); e.fx = FX_SPARK; e.mouth = MO_GRIN; break;
     case M_LOVE:       e.gL = e.gR = G_HEART; e.L = e.R = E(54, 50); e.fx = FX_HEARTS; e.accent = C_RED; e.mouth = MO_SMILE; break;
-    case M_CURIOUS:    e.L = E(34, 42, 0, 0, 0, 0, 5); e.R = E(46, 58, 0, 0, 0, 0, -3); e.fx = FX_QUEST; break;
+    case M_CURIOUS:    e.L = e.R = E(42, 50, 0.18f, -0.3f); e.fx = FX_QUEST; break;
     case M_SUSPICIOUS: e.L = E(46, 44, 0.52f, 0.08f); e.R = E(46, 44, 0.38f, 0.08f); e.mouth = MO_FLAT; break;
     case M_DETERMINED: e.L = e.R = E(46, 46, 0.34f, 0.55f); e.red = true; e.fx = FX_EXCL; e.accent = C_WHITE; break;
     case M_ALERT:      e.L = e.R = E(46, 58); e.fx = FX_EXCL; e.accent = C_RED; e.speed = 18; break;
@@ -166,8 +166,7 @@ static float eyeCY(const EyeP &e) { return FACE_H / 2 + e.y + fc.gy * 9; }
 
 void drawEye(int side, const EyeP &e, uint8_t glyph, uint32_t t) {
   float cx = eyeCX(side, e), cy = eyeCY(e);
-  float sc = 1 + 0.08f * fc.gx * side;
-  float w = e.w * sc, h = e.h * sc;
+  float w = e.w, h = e.h;                          // both eyes stay the same size: they move together
   if (fc.fx & FX_BOB) cy += sinf(t / 140.0f) * 2.5f;
   if (fc.fx & FX_SHIVER) cx += (int)(hash32(t / 45 + side * 7) % 3) - 1;
   float bl = 1 - fc.blink * 0.92f;
@@ -382,24 +381,57 @@ uint16_t faceFg() {
   return fc.red > 0.05f ? blend565(base, C_RED, (int)(fc.red * 256)) : base;
 }
 
-// Streams the changed part of the face (or all of it) to the sink.
-void facePush(Sink &s, bool full) {
-  int x0 = min(mnx, fc.bx0), y0 = min(mny, fc.by0), x1 = max(mxx, fc.bx1), y1 = max(mxy, fc.by1);
-  fc.bx0 = mnx; fc.by0 = mny; fc.bx1 = mxx; fc.by1 = mxy;
-  if (full || fc.needFull) { x0 = 0; y0 = 0; x1 = SCR_W; y1 = FACE_H; fc.needFull = false; }
-  x0 = max(0, x0); y0 = max(0, y0); x1 = min(SCR_W, x1); y1 = min(FACE_H, y1);
-  if (x1 <= x0 || y1 <= y0) return;
+// Where the face goes on screen. scale 1 = full size (320 x 70); smaller scales
+// are drawn by sampling the full-size layers, so every expression works at any size.
+struct FaceView { int x, y, w, h; float scale; };
+
+static inline bool bitAt(const uint8_t *buf, int x, int y) {
+  if (x < 0 || y < 0 || x >= SCR_W || y >= FACE_H) return false;
+  return buf[y * ((SCR_W + 7) / 8) + (x >> 3)] & (0x80 >> (x & 7));
+}
+
+// Streams the face to the sink: only the changed rectangle at full size, the
+// whole (small) panel otherwise.
+void facePush(Sink &s, bool full, const FaceView &v) {
   uint16_t fg = faceFg(), ac = fc.dim ? blend565(fc.accent, C_BLACK, 70) : fc.accent;
   const uint8_t *A = faceA.getBuffer(), *Bp = faceB.getBuffer();
-  const int stride = (SCR_W + 7) / 8;
-  s.begin(x0, FACE_Y + y0, x1 - x0, y1 - y0);
-  for (int y = y0; y < y1; y++) {
-    const uint8_t *ra = A + y * stride, *rb = Bp + y * stride;
-    for (int x = x0; x < x1; x++) {
-      uint8_t m = 0x80 >> (x & 7);
-      lineBuf[x - x0] = (rb[x >> 3] & m) ? ac : (ra[x >> 3] & m) ? fg : C_BLACK;
+  if (v.scale >= 0.99f) {
+    int x0 = min(mnx, fc.bx0), y0 = min(mny, fc.by0), x1 = max(mxx, fc.bx1), y1 = max(mxy, fc.by1);
+    fc.bx0 = mnx; fc.by0 = mny; fc.bx1 = mxx; fc.by1 = mxy;
+    if (full || fc.needFull) { x0 = 0; y0 = 0; x1 = SCR_W; y1 = FACE_H; fc.needFull = false; }
+    x0 = max(0, x0); y0 = max(0, y0); x1 = min(SCR_W, x1); y1 = min(FACE_H, y1);
+    if (x1 <= x0 || y1 <= y0) return;
+    const int stride = (SCR_W + 7) / 8;
+    s.begin(v.x + x0, v.y + y0, x1 - x0, y1 - y0);
+    for (int y = y0; y < y1; y++) {
+      const uint8_t *ra = A + y * stride, *rb = Bp + y * stride;
+      for (int x = x0; x < x1; x++) {
+        uint8_t m = 0x80 >> (x & 7);
+        lineBuf[x - x0] = (rb[x >> 3] & m) ? ac : (ra[x >> 3] & m) ? fg : C_BLACK;
+      }
+      s.row(lineBuf, x1 - x0);
     }
-    s.row(lineBuf, x1 - x0);
+    s.end();
+    return;
+  }
+  // small panel: each output pixel looks at a 3x3 grid inside its source block
+  fc.needFull = true;
+  float inv = 1.0f / v.scale, d = inv * 0.33f;
+  s.begin(v.x, v.y, v.w, v.h);
+  for (int oy = 0; oy < v.h; oy++) {
+    float sy = FACE_H / 2 + (oy + 0.5f - v.h / 2.0f) * inv;
+    for (int ox = 0; ox < v.w; ox++) {
+      float sx = SCR_W / 2 + (ox + 0.5f - v.w / 2.0f) * inv;
+      int na = 0, nb = 0;
+      for (int j = -1; j <= 1; j++)
+        for (int i = -1; i <= 1; i++) {
+          int px = (int)(sx + i * d), py = (int)(sy + j * d);
+          if (bitAt(Bp, px, py)) nb++;
+          else if (bitAt(A, px, py)) na++;
+        }
+      lineBuf[ox] = nb >= 3 ? ac : na >= 4 ? fg : C_BLACK;
+    }
+    s.row(lineBuf, v.w);
   }
   s.end();
 }

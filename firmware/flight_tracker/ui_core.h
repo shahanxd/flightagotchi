@@ -6,13 +6,12 @@
 #pragma once
 
 // ---------------- Layout (landscape 320 x 240) ----------------
+// The band positions depend on the screen mode (see Layout in ui_app.h).
 const int SCR_W = 320, SCR_H = 240;
 const int MENU_H = 18;
-const int SKY_Y = MENU_H, SKY_H = 84;               // 18 .. 101  sky, weather, planes
-const int FACE_Y = SKY_Y + SKY_H, FACE_H = 70;      // 102 .. 171 the eyes
-const int CARD_Y = FACE_Y + FACE_H;                 // 172 .. 239 flight card
-const int CARD_H = SCR_H - CARD_Y;
 const int PAGE_Y = MENU_H, PAGE_H = SCR_H - MENU_H; // full pages below the menu bar
+const int SKY_MAXH = 152;                           // tallest sky (flyover mode)
+const int FACE_H = 70;                              // the face is designed at 320 x 70
 
 // ---------------- Colour helpers ----------------
 struct RGB { int16_t r, g, b; };
@@ -58,30 +57,33 @@ struct TftSink : Sink {
 };
 TftSink tftSink;
 
-// Screenshot over serial: "@S <y> <hex pixels>" per row (rows are full width).
-struct SerialShotSink : Sink {
-  int y = 0;
-  void begin(int, int y0, int, int) override { y = y0; }
+// Screenshots: the screen is rendered again strip by strip into a small buffer
+// (CaptureSink keeps only the rows of the current strip, wherever they are drawn),
+// then each full row goes out over serial or the web server.
+const int CAP_ROWS = 12;
+struct CaptureSink : Sink {
+  uint16_t *buf = nullptr;                          // SCR_W * CAP_ROWS, allocated only while capturing
+  int y0 = 0, cx = 0, cy = 0, cw = 0;
+  void begin(int x, int y, int w, int) override { cx = x; cy = y; cw = w; }
   void row(const uint16_t *px, int w) override {
-    static char buf[12 + SCR_W * 4];
-    static const char *H = "0123456789ABCDEF";
-    int n = snprintf(buf, 12, "@S %d ", y++);
-    for (int i = 0; i < w; i++) {
-      uint16_t v = px[i];
-      buf[n++] = H[v >> 12]; buf[n++] = H[(v >> 8) & 15]; buf[n++] = H[(v >> 4) & 15]; buf[n++] = H[v & 15];
-    }
-    buf[n++] = '\n';
-    Serial.write((const uint8_t *)buf, n);
-    feedLoopWDT();                     // a full screenshot takes ~13 s
+    if (buf && cy >= y0 && cy < y0 + CAP_ROWS && cx >= 0 && cx + w <= SCR_W)
+      memcpy(buf + (cy - y0) * SCR_W + cx, px, w * 2);
+    cy++;
   }
 };
 
-// Screenshot as a BMP file over the web server (rows are full width, top-down)
-struct ClientSink : Sink {
-  WiFiClient *c = nullptr;
-  void begin(int, int, int, int) override {}
-  void row(const uint16_t *px, int w) override { c->write((const uint8_t *)px, w * 2); feedLoopWDT(); }
-};
+void serialShotRow(int y, const uint16_t *px) {     // "@S <y> <hex pixels>"
+  static char line[12 + SCR_W * 4];
+  static const char *H = "0123456789ABCDEF";
+  int n = snprintf(line, 12, "@S %d ", y);
+  for (int i = 0; i < SCR_W; i++) {
+    uint16_t v = px[i];
+    line[n++] = H[v >> 12]; line[n++] = H[(v >> 8) & 15]; line[n++] = H[(v >> 4) & 15]; line[n++] = H[v & 15];
+  }
+  line[n++] = '\n';
+  Serial.write((const uint8_t *)line, n);
+  feedLoopWDT();
+}
 
 // ---------------- Band renderer for text / static content ----------------
 const int BAND_H = 36;

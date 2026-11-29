@@ -1,5 +1,5 @@
 /*
-  FLIGHTAGOTCHI - desk flight tracker with a mascot  (v0.7.0)
+  FLIGHTAGOTCHI - desk flight tracker with a mascot  (v0.8.0)
   ESP32 + 2.8" ILI9341 (with XPT2046 touch) + low-trigger buzzer + 2 buttons
 
   ---------------- WIRING ----------------
@@ -74,7 +74,7 @@
 #define GOOGLE_KEY ""          // optional Google Geolocation key (beacondb is used otherwise)
 #endif
 
-#define FW_VERSION "0.7.0"
+#define FW_VERSION "0.8.0"
 #define HOSTNAME   "skywatch"
 
 // ---------------- Pins ----------------
@@ -233,15 +233,9 @@ volatile bool portalSuppressed = false;   // serial "noportal": testing without 
 // ================================================================
 // Small helpers
 // ================================================================
-void buzz(int freq, int ms) {          // low-trigger module: LOW = sound
-  tone(BUZZER, freq);
-  delay(ms);
-  noTone(BUZZER);
-  pinMode(BUZZER, OUTPUT);
-  digitalWrite(BUZZER, HIGH);
-}
-void chime() { buzz(1319, 90); delay(30); buzz(1760, 140); }
-void click() { buzz(2000, 15); }
+// Sounds live in sound.h (a background task, so animation never waits for them)
+void buzz(int freq, int ms);
+void click();
 
 float distanceKm(float lat1, float lon1, float lat2, float lon2) {
   const float R = 6371.0;
@@ -1328,6 +1322,8 @@ void setup() {
   digitalWrite(TOUCH_CS, HIGH);         // keep the touch chip off the bus until we ask
   pinMode(TOUCH_IRQ, INPUT_PULLUP);
 
+  soundBegin();
+
   esp_reset_reason_t why = esp_reset_reason();
   Serial.printf("\nFLIGHTAGOTCHI %s start, reset reason %d%s\n", FW_VERSION, why,
                 why == ESP_RST_BROWNOUT ? " (POWER DIP)" : "");
@@ -1382,7 +1378,7 @@ void setup() {
   tft.fillScreen(C_BLACK);
   forceRedraw = true;
   faceEvent(M_YAWN, 2200, millis());
-  play(MEL_HELLO);
+  sndRaw(S_HELLO);
   enableLoopWDT();
 }
 
@@ -1396,7 +1392,6 @@ void loop() {
   if (otaActive) return;
   handleButtons(now);
   handleSerial(now);
-  soundTick(now);
   logTick(now);
 
   // Watchdog for the network task
