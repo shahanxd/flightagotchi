@@ -1,0 +1,14 @@
+# private values (home location, API keys)
+config_local.h
+
+# build output
+build/
+*.bin
+*.elf
+*.map
+
+# editors / OS
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
