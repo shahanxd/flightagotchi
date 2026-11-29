@@ -1,20 +1,17 @@
 # Roadmap
 
-## Next: mascot UI
+## Done in 0.7: mascot UI
 
-- A full-screen character that reacts to real flight data:
-  - looks toward the plane's actual bearing and elevation
-  - counts down while a plane approaches, looks up when it's overhead, waves as it leaves
-- Different reactions for heavy jets, turboprops, helicopters, cargo and military.
-- Idle, night and offline moods.
-- Flight info shown as cards the mascot holds up or presents.
-- Airline tail badges and aircraft-type silhouettes stored in flash (no SD card).
-- A plane sprite that crosses the screen in the direction the real plane is flying.
-- Touch areas: tap the card for details, swipe to change plane.
-- Collection: repeat visitors, first-seen aircraft types, daily stats.
-- Rendering: TFT_eSPI with sprites and partial redraws, and a faster SPI clock if the final wiring allows.
+The eyes mascot, live sky, aircraft silhouettes, airline badges, reactions, logbook, touch gestures and demo mode. See [mascot.md](mascot.md).
+
+## Next
+
+- Test touch on the real hardware and tune the gestures (tap zones, hold time, swipe distance).
+- Try a faster display clock once the final wiring is in (20-27 MHz instead of 10).
+- Official airline logos as drop-in PNGs (`assets/airline_logos/`).
+- More moments: waving as a plane leaves, "repeat visitor" when the same aircraft comes back, daily summary at night.
 
 ## Later
 
-- Mac-style case: wiring kept short, glued connectors, a USB inline switch.
+- Mac-style case: short wiring, glued connectors, a USB inline switch.
 - Reel / build video.

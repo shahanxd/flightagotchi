@@ -1,14 +1,24 @@
 # flightagotchi
 
-A desk gadget that tells you which plane is flying over you right now.
-An ESP32 and a 2.8" screen, packed into a retro computer case. A plane passes
-overhead, the screen shows its flight number, aircraft type and route, and the buzzer chimes.
+A desk gadget that tells you which plane is flying over you right now, with a
+little mascot that watches it go by. An ESP32 and a 2.8" screen in a retro computer case.
+
+A plane passes overhead and it flies across a live sky on the screen (real time of day,
+real weather, real moon phase) in its airline's colours. Two expressive eyes follow it and
+react to what it is (stars for an A380, heart eyes for a Cessna, red eyes for a fighter jet),
+the card shows its flight number, aircraft and route, and the buzzer plays a tune.
+
+![expressions](docs/designs/expressions.png)
 
 Live data comes from free public ADS-B feeds. There are no API keys, no SD card and
 no app to install. Once it's sealed in the case it configures, updates and repairs itself.
 
 ## Features
 
+- **A mascot.** Two eyes with 30 expressions, reacting to aircraft kinds, weather,
+  time of day and pokes. See [docs/mascot.md](docs/mascot.md).
+- **Live sky.** Sunrise/sunset colours, clouds, rain, storms, smog, sun and moon (Open-Meteo).
+- **Logbook.** Planes spotted, aircraft kinds, records and an airline sticker book.
 - **Real-time tracking.** It polls the nearest planes every 3 s and predicts where
   each one will be, so it shows a plane *before* it reaches you, not after.
 - **Correct routes.** Two route databases are checked against the plane's actual
@@ -19,7 +29,7 @@ no app to install. Once it's sealed in the case it configures, updates and repai
 - **Settings in the browser.** Open `http://skywatch.local` from any phone or PC on the same Wi-Fi.
 - **Wireless updates.** Arduino IDE network port or `/update`, so the case never has to be opened again.
 - **Self-healing.** Watchdogs, a display keepalive, low-memory restarts and a daily fresh start at 4 am.
-- **Controls.** Two buttons plus the screen's touch panel.
+- **Controls.** Two buttons plus touch (tap, hold, swipe, poke).
 
 ## Hardware
 
@@ -40,8 +50,14 @@ firmware/
   flight_tracker/      main firmware (Arduino sketch)
     config_local.example.h   copy to config_local.h for private values
   display_test/        hardware test sketch (screen colours, buzzer)
+tools/
+  gen_assets.py        draws aircraft sprites + airline badges -> assets.h
+  serial_cmd.ps1       sends test commands over USB and saves the reply
+  serial_to_png.py     turns serial screenshots / expression dumps into PNGs
 docs/
   architecture.md      how the firmware works
+  mascot.md            the mascot, sky, gestures, logbook, test commands
+  designs/             expression sheet, aircraft sprites, airline badges, screenshots
   wiring.md            pin map and wiring notes
   roadmap.md           what's next (mascot UI, case)
 CHANGELOG.md
@@ -68,4 +84,5 @@ arduino-cli upload  --fqbn esp32:esp32:esp32:PartitionScheme=min_spiffs -p COM3 
 - [adsb.fi](https://github.com/adsbfi/opendata): live positions (main source)
 - [adsb.lol](https://api.adsb.lol): live positions (fallback)
 - [adsbdb](https://www.adsbdb.com) and the [VRS standing data](https://github.com/vradarserver/standing-data): routes
+- [Open-Meteo](https://open-meteo.com): weather, sunrise/sunset, air quality
 - [beacondb](https://beacondb.net): Wi-Fi geolocation, with [ipwho.is](https://ipwho.is) as a fallback

@@ -55,3 +55,18 @@ D5, D13, D14, D25, D26, D32, D33, D34*, D35* (*input only)
 - The display SPI clock is 10 MHz, which is safe on jumpers. Faster (smoother animation) will be tested
   on the final wiring.
 - Power: micro-USB into the ESP32. For a real on/off switch, use a USB cable with an inline switch.
+- The display speed is a setting on the web page ("Display speed MHz"). Once the case is closed, try 20 and then 27.
+  If the screen glitches or goes white, go back to 10.
+
+## Two wires on one pin (D18 and D23)
+
+Touch shares the clock (D18) and data (D23) lines with the display, so each of those ESP32
+pins feeds two wires. You can't stack two female jumpers on one pin. Options:
+
+| Option | Cost | Notes |
+|---|---|---|
+| **170-point mini breadboard** (SYB-170) | about Rs 20 | Recommended. Adhesive back, fits in the case. One male-to-female jumper from each ESP32 pin into a row, then two jumpers from that row to the display. Also gives spare GND / 3V3 rows. Sold by Robu.in, Robocraze, Quartz Components and similar shops. |
+| ESP32 30-pin expansion / breakout board | Rs 120-270 | Screw terminals and extra GND / 3V3 pins. Check it matches the 30-pin DevKit V1 and really doubles each GPIO. |
+| WAGO 221 lever connectors | about Rs 50 each | Rock solid, but bulky for jumper wires. |
+
+You'll also want a pack of **10 cm male-to-female jumpers** for the mini breadboard.

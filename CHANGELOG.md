@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.7.0: flightagotchi
+- New mascot UI: two expressive eyes with 30 expressions, smooth easing, blinking and glyph eyes (hearts, stars, spirals). See [docs/mascot.md](docs/mascot.md).
+- The sky band follows the real time of day (sunrise and sunset from Open-Meteo) and weather (clouds, rain, storms, fog, smog). It also shows the sun, the moon with its real phase, and a city skyline.
+- The plane flies across the sky as one of 10 aircraft silhouettes, painted in airline colours, with contrails and night lights.
+- Reactions and tunes depend on the aircraft kind: narrowbody, widebody, jumbo, turboprop, bizjet, light, helicopter, cargo, fighter or military transport.
+- 59 airline badges (tools/gen_assets.py; drop-in PNGs for official logos).
+- Logbook: planes spotted, kinds, records, and an airline sticker book.
+- Touch: 3-point calibration, tap / hold / swipe gestures, poke the mascot, demo flyover for filming.
+- Flicker-free renderer: every region streams through a small buffer. Screenshots are available over serial (`shot`) and at `/screen.bmp`.
+- Display SPI speed is now a setting (default 10 MHz).
+
 ## 0.6.1
 - Touch support (XPT2046): tap = next plane, hold = info page, touch wakes the screen.
 - Brightness control removed (backlight wired to 3V3). Standby and night-off now blank the screen.
