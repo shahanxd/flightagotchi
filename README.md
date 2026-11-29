@@ -1,0 +1,71 @@
+# flightagotchi
+
+A desk gadget that tells you which plane is flying over you right now.
+An ESP32 and a 2.8" screen, packed into a retro computer case. A plane passes
+overhead, the screen shows its flight number, aircraft type and route, and the buzzer chimes.
+
+Live data comes from free public ADS-B feeds. There are no API keys, no SD card and
+no app to install. Once it's sealed in the case it configures, updates and repairs itself.
+
+## Features
+
+- **Real-time tracking.** It polls the nearest planes every 3 s and predicts where
+  each one will be, so it shows a plane *before* it reaches you, not after.
+- **Correct routes.** Two route databases are checked against the plane's actual
+  position, altitude and heading, so wrong routes (a reused flight number on another leg) are rejected.
+- **Finds its own location.** It works out where it is from nearby Wi-Fi networks and notices when you move it.
+- **Hands-off Wi-Fi.** It remembers up to 6 networks, joins the strongest one, and opens a
+  setup hotspot if none are around.
+- **Settings in the browser.** Open `http://skywatch.local` from any phone or PC on the same Wi-Fi.
+- **Wireless updates.** Arduino IDE network port or `/update`, so the case never has to be opened again.
+- **Self-healing.** Watchdogs, a display keepalive, low-memory restarts and a daily fresh start at 4 am.
+- **Controls.** Two buttons plus the screen's touch panel.
+
+## Hardware
+
+| Part | Notes |
+|---|---|
+| ESP32 DevKit V1 (DOIT, 30 pin) | |
+| 2.8" ILI9341 SPI TFT, 320x240, with XPT2046 touch | |
+| Buzzer module, 3 pin, low-level trigger | LOW = sound |
+| 2 x 12 mm tactile push buttons | |
+| Micro-USB 5 V supply | about 1 W |
+
+Wiring: [docs/wiring.md](docs/wiring.md).
+
+## Repo layout
+
+```
+firmware/
+  flight_tracker/      main firmware (Arduino sketch)
+    config_local.example.h   copy to config_local.h for private values
+  display_test/        hardware test sketch (screen colours, buzzer)
+docs/
+  architecture.md      how the firmware works
+  wiring.md            pin map and wiring notes
+  roadmap.md           what's next (mascot UI, case)
+CHANGELOG.md
+```
+
+## Building
+
+1. Arduino IDE 2.x with the **esp32 by Espressif** core (3.x).
+2. Libraries: Adafruit ILI9341, Adafruit GFX, Adafruit BusIO, ArduinoJson 7, WiFiManager (tzapu).
+3. Board: **ESP32 Dev Module**, Partition scheme: **Minimal SPIFFS (1.9MB APP with OTA)**.
+4. Optional: copy `config_local.example.h` to `config_local.h` and set a starting location.
+5. Upload over USB the first time. After that, use the `skywatch` network port
+   (the password is on the device's info page).
+
+Or with arduino-cli:
+
+```
+arduino-cli compile --fqbn esp32:esp32:esp32:PartitionScheme=min_spiffs firmware/flight_tracker
+arduino-cli upload  --fqbn esp32:esp32:esp32:PartitionScheme=min_spiffs -p COM3 firmware/flight_tracker
+```
+
+## Data sources (all free, no key)
+
+- [adsb.fi](https://github.com/adsbfi/opendata): live positions (main source)
+- [adsb.lol](https://api.adsb.lol): live positions (fallback)
+- [adsbdb](https://www.adsbdb.com) and the [VRS standing data](https://github.com/vradarserver/standing-data): routes
+- [beacondb](https://beacondb.net): Wi-Fi geolocation, with [ipwho.is](https://ipwho.is) as a fallback
