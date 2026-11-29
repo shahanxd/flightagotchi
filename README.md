@@ -63,6 +63,15 @@ docs/
 CHANGELOG.md
 ```
 
+## Earlier designs (for the build video)
+
+| Tag | What |
+|---|---|
+| `reel/original-ui` | v0.6.1, the first text-only screen |
+| `reel/mascot-v1` | v0.7.0, the first mascot layout |
+
+`git checkout reel/original-ui`, build and upload as below, then `git checkout main` to come back.
+
 ## Building
 
 1. Arduino IDE 2.x with the **esp32 by Espressif** core (3.x).

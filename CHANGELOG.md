@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.8.0: info first
+- Three screen modes:
+  - **Idle:** sky, big eyes and a big clock.
+  - **Track:** the flight info is big and primary, the eyes sit in a small panel, and a sky strip shows the plane's pass.
+  - **Flyover:** at the closest point, the plane fills the sky at 2x size for about 8 s with a caption, while the big eyes react.
+- Both eyes always stay the same size: the lopsided "parallax" look is gone, and "curious" is symmetric.
+- New sound engine (background task, soft volume, pitch glides) and a new set of short, gentle sounds.
+- Screenshots are composed strip by strip, so partial regions come out right.
+- Tags `reel/original-ui` (v0.6.1) and `reel/mascot-v1` (v0.7.0) keep the earlier designs for the reel.
+
 ## 0.7.0: flightagotchi
 - New mascot UI: two expressive eyes with 30 expressions, smooth easing, blinking and glyph eyes (hearts, stars, spirals). See [docs/mascot.md](docs/mascot.md).
 - The sky band follows the real time of day (sunrise and sunset from Open-Meteo) and weather (clouds, rain, storms, fog, smog). It also shows the sun, the moon with its real phase, and a city skyline.

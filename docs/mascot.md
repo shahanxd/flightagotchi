@@ -1,13 +1,16 @@
 # The mascot UI
 
-The screen is split into three bands:
+The main screen has three modes. The flight information always comes first; the eyes and the sky are there for character.
 
-| Band | Rows | What it shows |
+| Mode | When | Layout |
 |---|---|---|
-| Menu bar | 0-17 | name, temperature, clock, live dot (green = fresh data) |
-| Sky | 18-101 | real time of day, weather, sun, moon, city skyline, and the plane flying over |
-| Eyes | 102-171 | the mascot: two expressive eyes |
-| Card | 172-239 | the flight (airline badge, flight number, type, route, height, distance) or the clock and weather |
+| **Idle** | no plane nearby | sky (18-109), big eyes (110-179), big clock + weather (180-239) |
+| **Track** | a plane is within range | flight number, airline and badge, a **big route**, type (18-121) with the eyes in a small panel at the top right; altitude / speed / distance (122-157); a sky strip where the plane moves along its pass (158-219); status line (220-239) |
+| **Flyover** | the plane reaches its closest point (about 8 s) | the whole top becomes sky with the plane at **2x size** sweeping across, a caption (flight, airline, type, route, altitude), and the big eyes reacting underneath, with a sound |
+
+Screens: [idle](designs/screen_v2_idle.png), [track](designs/screen_v2_track.png), [flyover at night](designs/screen_v2_flyby.png), [flyover by day](designs/screen_v2_flyby_day.png).
+
+Both eyes always stay the same size and move together. The small eye panel is drawn by sampling the full-size eyes, so every expression also works small.
 
 ## The sky
 
@@ -41,6 +44,29 @@ These are worked out from the ICAO type code, falling back to the ADS-B category
 | fighter | Su-30, Rafale | determined (red eyes) | alert (!) | alarm |
 | military transport | C-17, C-130 | suspicious | grumpy | march |
 
+## Sounds
+
+Short and soft. The buzzer is only driven for a small part of each cycle, and notes glide in pitch for chirps and whooshes. A background task plays them, so the animation never pauses.
+
+| Sound | When |
+|---|---|
+| tiny blip | a tap or button |
+| boo-ip, he-he-he, pew, hmph | poking the eyes (hmph after 8 pokes) |
+| ding-dong up | narrowbody flyover |
+| three-note rise | widebody |
+| fanfare with a sparkle | 747 / A380 |
+| bip-bop-bip | turboprop |
+| tweet tweet | light aircraft |
+| posh two-note | business jet |
+| soft whup-whup | helicopter |
+| whoosh (a falling glide) | fighter |
+| two calm notes | military transport |
+| bo-bo-bip | cargo |
+| sparkle arpeggio | a new airline in the logbook |
+| bweep! / yawn | startup / waking the screen |
+
+Flyover sounds only play for planes within the chime distance, and never in quiet hours or when sound is off. Interface blips follow the sound switch. To try them all over USB serial, send `sound <name>` (for example `sound jumbo`).
+
 ## Moods without a plane
 
 | Situation | Mood |
@@ -66,9 +92,10 @@ The first time you touch the screen, it runs a 3-point touch setup. It's resisti
 
 | Where | Tap | Hold 1.2 s |
 |---|---|---|
-| Sky | weather card (tap again to close) | info page |
+| Sky | idle: weather card; track: replay the flyover | info page |
 | Eyes | poke | demo flyover (cycles through 12 aircraft and airlines; good for filming) |
-| Card | next plane | logbook |
+| Info / clock | next plane | logbook |
+| Anything during a flyover | ends it early | |
 
 - **Swipe left or right** to move between pages: main, logbook and info.
 - **On the info page,** holding the screen, or holding the left button, runs the touch setup again.
@@ -91,6 +118,8 @@ The logbook is stored in flash and survives restarts and updates. A factory rese
 | `sheet` | streams every expression (for `docs/designs/expressions.png`) |
 | `mood wow` | holds one expression for 20 s |
 | `demo` / `demo jumbo UAE` / `demo wide FDX 1` | a demo flyover; the third form is cargo |
+| `fly` | replays the big flyover for the current plane |
+| `sound jumbo` | plays a sound effect |
 | `sky 19:10 61 90 180 24` | previews the sky at a time with a weather code, cloud %, AQI and temperature; `sky off` ends it |
 | `tap x y`, `hold x y`, `swipe l` | pretend touches |
 | `page log`, `page info`, `page cal` | open a page |
