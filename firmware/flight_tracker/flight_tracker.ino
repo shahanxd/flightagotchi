@@ -1,5 +1,5 @@
 /*
-  SKYWATCH - desk flight tracker  (v0.6.1, sealed-unit firmware)
+  FLIGHTAGOTCHI - desk flight tracker with a mascot  (v0.7.0)
   ESP32 + 2.8" ILI9341 (with XPT2046 touch) + low-trigger buzzer + 2 buttons
 
   ---------------- WIRING ----------------
@@ -21,9 +21,12 @@
     Any button wakes it from standby / night-off.
 
   ---------------- TOUCH ----------------
-    Tap            : next nearby plane (or close the info page)
-    Hold 1.5 s     : info page
-    Any touch wakes it from standby / night-off.
+    First touch    : 3-point touch setup (calibration)
+    Tap  sky       : weather card          hold sky  : info page
+    Tap  eyes      : poke the mascot       hold eyes : demo flyover (for filming)
+    Tap  card      : next nearby plane     hold card : logbook
+    Swipe left/right: pages (main, logbook, info). Any touch wakes the screen.
+    Serial (115200): type "help" for test commands (screenshot, moods, demo, sky).
 
   ---------------- AUTOMATIC ----------------
     WiFi     : remembers up to 6 networks, joins the strongest known one, switches
@@ -31,6 +34,7 @@
                5 min, then retries known ones, repeat.
     Location : from nearby WiFi (or internet), re-checked every 5 min (moves).
     Time     : from the internet. Quiet hours (no chime) and night dimming.
+    Weather  : Open-Meteo every 15 min (sky colours, clouds, rain, smog, sun, moon).
     Settings : web page at http://skywatch.local (or the IP on the info page).
     Updates  : over WiFi - Arduino IDE shows a network port "skywatch",
                or upload a .bin at http://skywatch.local/update.
@@ -70,7 +74,7 @@
 #define GOOGLE_KEY ""          // optional Google Geolocation key (beacondb is used otherwise)
 #endif
 
-#define FW_VERSION "0.6.1"
+#define FW_VERSION "0.7.0"
 #define HOSTNAME   "skywatch"
 
 // ---------------- Pins ----------------
@@ -83,18 +87,6 @@
 #define BTN_A    16
 #define BTN_B    17
 #define BOOT_BTN  0
-
-// ---------------- Colours ----------------
-#define BG      ILI9341_BLACK
-#define FG      ILI9341_WHITE
-#define BAR     0xC618
-#define DIM     0x7BEF
-#define ACCENT  0xFD20
-#define SKY     0x0010
-#define CLOUD   0x8C71
-#define GOOD    0x07E0
-#define BAD     0xF800
-#define WARN    0xFFE0
 
 // ---------------- Settings (editable on the web page) ----------------
 struct Settings {
@@ -109,6 +101,7 @@ struct Settings {
   float fixLat     = SEED_LAT;           // also used as the starting location
   float fixLon     = SEED_LON;
   char  tz[40]     = "IST-5:30";         // POSIX time zone
+  int   spiMHz     = 10;                 // display speed; raise only with short, tidy wires
 };
 Settings cfg;
 
@@ -146,6 +139,16 @@ struct Plane {
   int  vrate;
   double lat, lon;
   uint32_t tPos;
+  char cat[3];       // ADS-B emitter category, e.g. "A3"
+  uint8_t mil;       // 1 = military (from the receiver network's database)
+};
+
+struct Wx {
+  bool  ok;
+  float temp, wind;
+  int   code, cloud, windDir, aqi;
+  int   sunrise, sunset;     // local minutes since midnight
+  uint32_t at;
 };
 
 struct Geo {
@@ -190,6 +193,7 @@ struct Shared {
   Plane    p[MAXP];
   char     loc[24];
   uint32_t locSeq;
+  Wx       wx;
 };
 
 struct Btn {
@@ -223,6 +227,8 @@ volatile bool portalRequest = false, portalCancel = false;
 volatile bool serverAllowed = true, serverStopped = true;
 volatile bool otaActive = false;
 volatile uint32_t netHeartbeat = 0;
+volatile bool displaySpeedChanged = false;
+volatile bool portalSuppressed = false;   // serial "noportal": testing without WiFi
 
 // ================================================================
 // Small helpers
@@ -306,6 +312,7 @@ void loadSettings() {
   cfg.fixedLoc    = p.getBool("fix", cfg.fixedLoc);
   cfg.fixLat      = p.getFloat("flat", cfg.fixLat);
   cfg.fixLon      = p.getFloat("flon", cfg.fixLon);
+  cfg.spiMHz      = p.getInt("spi", cfg.spiMHz);
   String tz = p.getString("tz", cfg.tz);
   strlcpy(cfg.tz, tz.c_str(), sizeof cfg.tz);
   p.end();
@@ -327,6 +334,7 @@ void saveSettings() {
   p.putFloat("flat", cfg.fixLat);
   p.putFloat("flon", cfg.fixLon);
   p.putString("tz", cfg.tz);
+  p.putInt("spi", cfg.spiMHz);
   p.end();
 }
 
@@ -407,7 +415,7 @@ void loadDevicePassword() {
 }
 
 void factoryReset() {
-  for (const char *ns : { "cfg", "wifi", "skywatch" }) {
+  for (const char *ns : { "cfg", "wifi", "skywatch", "log", "touch" }) {
     Preferences p;
     p.begin(ns, false);
     p.clear();
@@ -488,7 +496,7 @@ int fetchPlanes(const char *url) {
   JsonDocument filter;
   JsonObject fa = filter["ac"].add<JsonObject>();
   for (const char *k : { "hex", "flight", "r", "t", "desc", "alt_baro", "gs", "track",
-                         "true_heading", "baro_rate", "lat", "lon", "seen_pos" })
+                         "true_heading", "baro_rate", "lat", "lon", "seen_pos", "category", "dbFlags" })
     fa[k] = true;
   JsonDocument doc;
   DeserializationError err = deserializeJson(doc, body, DeserializationOption::Filter(filter));
@@ -516,6 +524,8 @@ int fetchPlanes(const char *url) {
     p.lat = a["lat"];
     p.lon = a["lon"];
     p.tPos = got - (uint32_t)(seen * 1000);
+    trimCopy(p.cat, a["category"] | "", sizeof p.cat);
+    p.mil = ((int)(a["dbFlags"] | 0) & 1) ? 1 : 0;
   }
   return n;
 }
@@ -941,7 +951,7 @@ bool ensureWifi() {
   xSemaphoreTake(lock, portMAX_DELAY);
   known = wifiCount;
   xSemaphoreGive(lock);
-  if (known == 0 || failRounds >= 2) {   // nothing known nearby: let the user add one
+  if ((known == 0 || failRounds >= 2) && !portalSuppressed) {   // nothing known nearby: let the user add one
     failRounds = 0;
     runPortal();
     if (WiFi.status() == WL_CONNECTED) { onConnected(); wasOnline = true; return true; }
@@ -952,8 +962,10 @@ bool ensureWifi() {
   return false;
 }
 
+#include "weather.h"
+
 // ================================================================
-// Network task (core 0): WiFi, location, planes, routes, self-restart
+// Network task (core 0): WiFi, location, planes, routes, weather, self-restart
 // ================================================================
 void netTask(void *) {
   char urlFi[128], urlLol[128];
@@ -983,6 +995,21 @@ void netTask(void *) {
       }
     }
     if (!homeKnown) { vTaskDelay(pdMS_TO_TICKS(15000)); continue; }
+
+    // Weather every 15 min (5 min after a failure)
+    static uint32_t lastWx = 0;
+    static bool wxOk = false;
+    if (!lastWx || millis() - lastWx > (wxOk ? 15UL : 5UL) * 60 * 1000) {
+      lastWx = millis();
+      Wx w = shared.wx;
+      wxOk = fetchWeather(homeLat, homeLon, w);
+      if (wxOk) {
+        xSemaphoreTake(lock, portMAX_DELAY);
+        shared.wx = w;
+        shared.seq++;
+        xSemaphoreGive(lock);
+      }
+    }
 
     snprintf(urlFi, sizeof urlFi, "https://opendata.adsb.fi/api/v3/lat/%.5f/lon/%.5f/dist/%d",
              homeLat, homeLon, SEARCH_NM);
@@ -1096,14 +1123,14 @@ void handleRoot() {
   String h;
   h.reserve(6000);
   h += F("<!doctype html><html><head><meta charset=utf-8><meta name=viewport content='width=device-width,initial-scale=1'>"
-         "<title>Skywatch</title><style>body{font-family:system-ui,sans-serif;max-width:560px;margin:auto;padding:14px;"
+         "<title>flightagotchi</title><style>body{font-family:system-ui,sans-serif;max-width:560px;margin:auto;padding:14px;"
          "background:#111;color:#eee}h1{color:#f90;margin:4px 0}fieldset{border:1px solid #333;border-radius:10px;margin:14px 0;padding:10px 14px}"
          "legend{color:#f90}label{display:block;font-size:13px;color:#aaa;margin-top:8px}input,select{width:100%;padding:9px;"
          "box-sizing:border-box;background:#222;color:#eee;border:1px solid #444;border-radius:7px}"
          "input[type=checkbox]{width:auto}button{margin-top:12px;padding:10px 16px;background:#f90;border:0;border-radius:7px;"
          "font-weight:600}.row{display:flex;gap:10px}.row>div{flex:1}small{color:#888}li{margin:6px 0}"
          ".x{background:#444;color:#eee;padding:4px 10px;margin:0 0 0 8px}</style></head><body>");
-  h += "<h1>SKYWATCH</h1><small>firmware " FW_VERSION " &middot; uptime " + String(millis() / 60000) + " min</small>";
+  h += "<h1>flightagotchi</h1><small>firmware " FW_VERSION " &middot; uptime " + String(millis() / 60000) + " min</small>";
 
   h += "<fieldset><legend>Status</legend>";
   h += "WiFi: <b>" + htmlEsc(s.ssid) + "</b> (" + String(WiFi.RSSI()) + " dBm), IP " + s.ip + "<br>";
@@ -1123,7 +1150,9 @@ void handleRoot() {
   h += "<fieldset><legend>Screen</legend><div class=row><div>" + numField("df", "Night from (hour)", cfg.dimFrom, 0) +
        "</div><div>" + numField("dt", "Night until (hour)", cfg.dimTo, 0) + "</div></div>";
   h += String("<label><input type=checkbox name=noff ") + (cfg.nightOff ? "checked" : "") +
-       "> Blank the screen at night (a button or touch shows it for 30 s)</label></fieldset>";
+       "> Blank the screen at night (a button or touch shows it for 30 s)</label>";
+  h += numField("spi", "Display speed MHz (10 = safe with jumper wires, try 20-27 with short wires)", cfg.spiMHz, 0);
+  h += "</fieldset>";
 
   h += "<fieldset><legend>Location &amp; time</legend>";
   h += String("<label><input type=checkbox name=fix ") + (cfg.fixedLoc ? "checked" : "") +
@@ -1141,6 +1170,8 @@ void handleRoot() {
        "</div><div><label>Password</label><input name=pass type=password></div></div><button>Add network</button></form>"
        "<small>Only 2.4 GHz networks work. Phone hotspot: set it to 2.4 GHz / maximise compatibility.</small></fieldset>";
 
+  h += "<fieldset><legend>Fun</legend><a href=/screen.bmp style=color:#f90>Screenshot of the display</a> &middot; "
+       "<a href=/demo style=color:#f90>Demo flyover</a> &middot; <a href=/calibrate style=color:#f90>Recalibrate touch</a></fieldset>";
   h += "<fieldset><legend>System</legend><a href=/update style=color:#f90>Upload new firmware (.bin)</a>"
        "<form method=post action=/restart><button>Restart</button></form></fieldset>";
   h += "<small>Changes need the device password (shown on the device: hold right button 2 s). User: admin</small></body></html>";
@@ -1164,8 +1195,11 @@ void handleSave() {
   cfg.fixedLoc    = server.hasArg("fix");
   cfg.fixLat      = constrain(f("flat", cfg.fixLat), -90.0f, 90.0f);
   cfg.fixLon      = constrain(f("flon", cfg.fixLon), -180.0f, 180.0f);
+  int oldSpi = cfg.spiMHz;
+  cfg.spiMHz      = constrain((int)f("spi", cfg.spiMHz), 8, 40);
   if (server.hasArg("tz") && server.arg("tz").length() > 2) strlcpy(cfg.tz, server.arg("tz").c_str(), sizeof cfg.tz);
   saveSettings();
+  if (cfg.spiMHz != oldSpi) displaySpeedChanged = true;
   setenv("TZ", cfg.tz, 1);
   tzset();
   if (cfg.fixedLoc != wasFixed || cfg.fixLat != oldLat || cfg.fixLon != oldLon) {
@@ -1206,517 +1240,9 @@ void handleRestart() {
 }
 
 // ================================================================
-// Display
+// Display, mascot, screens, buttons and touch (core 1) - see ui_*.h
 // ================================================================
-const uint32_t TFT_SPI_HZ = 10000000;     // safe for breadboard jumpers + WiFi noise
-
-void startDisplay() {
-  tft.begin(TFT_SPI_HZ);
-  tft.setRotation(1);
-  tft.fillScreen(BG);
-}
-
-void displayKeepAlive() {
-  uint8_t px = 0x55;
-  tft.sendCommand(ILI9341_SLPOUT);
-  tft.sendCommand(ILI9341_NORON);
-  tft.sendCommand(ILI9341_INVOFF);
-  tft.sendCommand(ILI9341_PIXFMT, &px, 1);
-  tft.setRotation(1);
-  tft.sendCommand(ILI9341_DISPON);
-}
-
-
-void textAt(int x, int y, int size, uint16_t c, const char *s) {
-  tft.setTextSize(size);
-  tft.setTextColor(c);
-  tft.setCursor(x, y);
-  tft.print(s);
-}
-
-void textPad(int x, int y, int size, uint16_t c, const char *s, int width) {
-  tft.setTextSize(size);
-  tft.setTextColor(c, BG);
-  tft.setCursor(x, y);
-  tft.print(s);
-  for (int n = strlen(s); n < width; n++) tft.print(' ');
-}
-
-void textRight(int xRight, int y, int size, uint16_t c, const char *s) {
-  textAt(xRight - strlen(s) * 6 * size, y, size, c, s);
-}
-
-void fmtThousands(char *out, int v) {
-  if (v >= 1000) sprintf(out, "%d,%03d", v / 1000, v % 1000);
-  else sprintf(out, "%d", v);
-}
-
-void drawPlaneIcon(Adafruit_GFX &g, int x, int y, uint16_t c, bool right) {
-  auto X = [&](int dx) { return right ? x + dx : x + 30 - dx; };
-  g.fillRect(right ? x : x + 6, y - 2, 24, 5, c);
-  g.fillTriangle(X(24), y - 2, X(24), y + 2, X(30), y, c);
-  g.fillTriangle(X(10), y - 2, X(16), y - 2, X(6), y - 14, c);
-  g.fillTriangle(X(10), y + 2, X(16), y + 2, X(6), y + 14, c);
-  g.fillTriangle(X(0), y - 2, X(5), y - 2, X(-2), y - 8, c);
-  g.fillTriangle(X(0), y + 2, X(5), y + 2, X(-2), y + 8, c);
-}
-
-void drawCloud(Adafruit_GFX &g, int x, int y, uint16_t c) {
-  g.fillCircle(x, y, 6, c);
-  g.fillCircle(x + 8, y - 4, 8, c);
-  g.fillCircle(x + 18, y, 6, c);
-  g.fillRect(x, y, 18, 6, c);
-}
-
-const int LANE_Y = 150, LANE_H = 32;
-GFXcanvas16 lane(320, LANE_H);
-
-// ---- UI state (core 1 only) ----
-enum Page { PAGE_MAIN, PAGE_INFO };
-int  page = PAGE_MAIN;
-uint32_t pageSince = 0;
-int  selIdx = -1;
-char selHex[8] = "";
-uint32_t selSince = 0, pinUntil = 0;
-Route selRoute;
-bool selRouteLoaded = false;
-int  shownRouteKey = -1;
-char beeped[8][8];
-int  beepNext = 0;
-char toastText[40] = "";
-uint32_t toastUntil = 0;
-bool forceRedraw = true;
-uint32_t wakeUntil = 0;           // night-off: temporarily on after a button press
-
-bool alreadyBeeped(const char *hex) {
-  for (auto &b : beeped) if (strcmp(b, hex) == 0) return true;
-  return false;
-}
-
-int findHex(const char *hex) {
-  for (int i = 0; i < view.n; i++) if (strcmp(view.p[i].hex, hex) == 0) return i;
-  return -1;
-}
-
-bool chimeAllowed() {
-  return cfg.sound && !standby && !inHours(localHour(), cfg.quietFrom, cfg.quietTo);
-}
-
-void selectPlane(int idx, uint32_t now) {
-  selIdx = idx;
-  if (idx < 0) { selHex[0] = 0; return; }
-  if (strcmp(selHex, view.p[idx].hex) != 0) {
-    strcpy(selHex, view.p[idx].hex);
-    selSince = now;
-    selRouteLoaded = false;
-  }
-}
-
-void choosePlane(uint32_t now) {
-  int best = -1;
-  float bestScore = 1e9;
-  for (int i = 0; i < view.n; i++) {
-    Geo g = predict(view.p[i], now);
-    if (g.age > STALE_S) continue;
-    float c = closeness(g);
-    if (c > cfg.nearbyKm) continue;
-    float score = c + 0.05 * g.dist;
-    if (score < bestScore) { bestScore = score; best = i; }
-    if (g.dist <= cfg.overheadKm && !alreadyBeeped(view.p[i].hex)) {
-      strcpy(beeped[beepNext], view.p[i].hex);
-      beepNext = (beepNext + 1) % 8;
-      if (chimeAllowed()) chime();
-    }
-  }
-  int cur = selHex[0] ? findHex(selHex) : -1;
-  if (cur >= 0) {
-    Geo g = predict(view.p[cur], now);
-    float c = closeness(g);
-    bool pinned = now < pinUntil && g.age <= STALE_S;
-    bool stillRelevant = g.age <= STALE_S && c <= cfg.nearbyKm + 1.0;
-    float curScore = c + 0.05 * g.dist;
-    bool clearlyBetter = best >= 0 && best != cur && bestScore < curScore - 1.0 && now - selSince > 8000;
-    if (pinned || (stillRelevant && !clearlyBetter)) { selIdx = cur; return; }
-  }
-  selectPlane(best, now);
-}
-
-// Button A tap: jump to the next plane in range
-void nextPlane(uint32_t now) {
-  int idx[MAXP];
-  float sc[MAXP];
-  int n = 0;
-  for (int i = 0; i < view.n; i++) {
-    Geo g = predict(view.p[i], now);
-    if (g.age > STALE_S || closeness(g) > cfg.nearbyKm) continue;
-    idx[n] = i;
-    sc[n] = closeness(g) + 0.05 * g.dist;
-    n++;
-  }
-  for (int a = 0; a < n; a++)
-    for (int b = a + 1; b < n; b++)
-      if (sc[b] < sc[a]) { float t = sc[a]; sc[a] = sc[b]; sc[b] = t; int u = idx[a]; idx[a] = idx[b]; idx[b] = u; }
-  if (n <= 1) { snprintf(toastText, sizeof toastText, n ? "Only one plane nearby" : "No planes nearby"); toastUntil = now + 2000; return; }
-  int pos = 0;
-  for (int k = 0; k < n; k++) if (idx[k] == selIdx) pos = k;
-  selectPlane(idx[(pos + 1) % n], now);
-  pinUntil = now + 30000;
-  snprintf(toastText, sizeof toastText, "Plane %d of %d", (pos + 1) % n + 1, n);
-  toastUntil = now + 2000;
-}
-
-void drawMenuBar() {
-  tft.fillRect(0, 0, 320, 20, BAR);
-  textAt(8, 6, 1, ILI9341_BLACK, "SKYWATCH");
-  if (!cfg.sound) textAt(64, 6, 1, ILI9341_BLACK, "[muted]");
-}
-
-void drawMenuRight(uint32_t now) {
-  char buf[28];
-  int inRange = 0;
-  for (int i = 0; i < view.n; i++) if (predict(view.p[i], now).dist <= cfg.nearbyKm) inRange++;
-  snprintf(buf, sizeof buf, "%d near / %d tracked", inRange, view.n);
-  tft.setTextSize(1);
-  tft.setTextColor(ILI9341_BLACK, BAR);
-  tft.setCursor(150, 6);
-  tft.printf("%27s", buf);
-}
-
-void drawToast() {
-  tft.fillRect(0, 0, 320, 20, ACCENT);
-  tft.setTextSize(1);
-  tft.setTextColor(ILI9341_BLACK);
-  tft.setCursor(8, 6);
-  tft.print(toastText);
-}
-
-void drawCard(uint32_t now) {
-  tft.fillRect(0, 21, 320, LANE_Y - 21, BG);
-  tft.fillRect(0, 184, 320, 56, BG);
-
-  if (selIdx < 0) {
-    textAt(12, 36, 3, ACCENT, "CLEAR SKIES");
-    char buf[48];
-    snprintf(buf, sizeof buf, "Nothing within %.0f km", cfg.nearbyKm);
-    textAt(12, 70, 1, FG, buf);
-    snprintf(buf, sizeof buf, "Location: %s", view.loc);
-    textAt(12, 134, 1, DIM, buf);
-    return;
-  }
-
-  const Plane &f = view.p[selIdx];
-  const Route &r = selRoute;
-  bool haveInfo = selRouteLoaded && (r.iataCs[0] || r.airline[0]);
-  const char *cs = (haveInfo && r.iataCs[0]) ? r.iataCs : (f.callsign[0] ? f.callsign : f.reg);
-  textAt(12, 28, 3, ACCENT, cs[0] ? cs : f.hex);
-  if (f.type[0]) textRight(308, 32, 2, FG, f.type);
-
-  char line[48];
-  const char *airline = !selRouteLoaded ? "Looking up..." : (haveInfo && r.airline[0]) ? r.airline : "Airline unknown";
-  trimCopy(line, airline, 27);
-  textAt(12, 58, 2, (haveInfo && r.airline[0]) ? FG : DIM, line);
-
-  if (selRouteLoaded) {
-    RouteView rv = decideRoute(r, f);
-    shownRouteKey = rv.kind * 100 + rv.a * 10 + rv.b;
-    const Apt *A = rv.a >= 0 ? &r.apt[rv.a] : nullptr;
-    const Apt *B = rv.b >= 0 ? &r.apt[rv.b] : nullptr;
-    if (rv.kind == 1) {
-      snprintf(line, sizeof line, "%s > %s", A->code, B->code);
-      textAt(12, 82, 4, FG, line);
-      snprintf(line, sizeof line, "%.14s  ->  %.14s", A->city, B->city);
-      textAt(12, 118, 1, BAR, line);
-    } else if (rv.kind == 2) {
-      snprintf(line, sizeof line, "? > %s", A->code);
-      textAt(12, 82, 4, FG, line);
-      snprintf(line, sizeof line, "Arriving %.16s (origin unsure)", A->city);
-      textAt(12, 118, 1, BAR, line);
-    } else if (rv.kind == 3) {
-      snprintf(line, sizeof line, "%s > ?", A->code);
-      textAt(12, 82, 4, FG, line);
-      snprintf(line, sizeof line, "Departed %.16s (destination unsure)", A->city);
-      textAt(12, 118, 1, BAR, line);
-    } else {
-      textAt(12, 86, 2, DIM, "Route unknown");
-      if (r.known) textAt(12, 110, 1, DIM, "(database route didn't match this flight)");
-    }
-    Serial.printf("Route %s: claimed", f.callsign);
-    for (int i = 0; i < r.nLeg; i++) Serial.printf(" %s-%s", r.apt[r.legA[i]].code, r.apt[r.legB[i]].code);
-    Serial.printf(" | alt %d vr %d trk %.0f -> %s\n", f.alt, f.vrate, f.track,
-                  rv.kind == 1 ? "full route" : rv.kind == 2 ? "arriving" : rv.kind == 3 ? "departed" : "unknown");
-  }
-
-  snprintf(line, sizeof line, "%.26s  %s", f.desc[0] ? f.desc : "Aircraft", f.reg);
-  textAt(12, 134, 1, DIM, line);
-  textAt(12, 188, 1, DIM, "ALT ft");
-  textAt(122, 188, 1, DIM, "SPEED km/h");
-  textAt(232, 188, 1, DIM, "DIST km");
-}
-
-void drawLive(uint32_t now) {
-  char t[48], v[16];
-  if (selIdx < 0) {
-    if (view.netState != NET_ONLINE) {
-      if (view.netState == NET_CONNECTING) snprintf(t, sizeof t, "Connecting to %.24s...", view.ssid);
-      else strcpy(t, "No known WiFi nearby - retrying");
-    } else {
-      float bestD = 1e9;
-      int bi = -1;
-      for (int i = 0; i < view.n; i++) {
-        Geo g = predict(view.p[i], now);
-        if (g.age <= STALE_S && g.dist < bestD) { bestD = g.dist; bi = i; }
-      }
-      if (bi >= 0) {
-        Geo g = predict(view.p[bi], now);
-        const Plane &p = view.p[bi];
-        snprintf(t, sizeof t, "Nearest: %s %.1f km %s", p.callsign[0] ? p.callsign : p.hex, g.dist, compass(g.bearing));
-      } else strcpy(t, view.lastOkMs ? "No planes in the area" : "Getting plane data...");
-    }
-    textPad(12, 86, 1, DIM, t, 48);
-    return;
-  }
-  const Plane &f = view.p[selIdx];
-  Geo g = predict(f, now);
-  fmtThousands(v, f.alt);
-  snprintf(t, sizeof t, "%s%s", v, f.vrate > 300 ? "^" : f.vrate < -300 ? "v" : "");
-  textPad(12, 200, 2, FG, t, 8);
-  snprintf(t, sizeof t, "%d", (int)(f.gs * 1.852));
-  textPad(122, 200, 2, FG, t, 8);
-  snprintf(t, sizeof t, "%.1f", g.dist);
-  textPad(232, 200, 2, g.dist <= cfg.overheadKm ? ACCENT : FG, t, 7);
-
-  uint16_t c;
-  if (g.dist <= cfg.overheadKm) {
-    snprintf(t, sizeof t, "OVERHEAD - look %s, %d deg up", compass(g.bearing), (int)g.elev);
-    c = ACCENT;
-  } else if (g.tcpa > 0 && g.tcpa <= cfg.lookaheadS && g.dcpa < g.dist) {
-    snprintf(t, sizeof t, "Coming: closest %.1f km in %d:%02d", g.dcpa, (int)g.tcpa / 60, (int)g.tcpa % 60);
-    c = WARN;
-  } else {
-    snprintf(t, sizeof t, "Moving away, %s of you", compass(g.bearing));
-    c = DIM;
-  }
-  textPad(8, 228, 1, c, t, 38);
-}
-
-void drawFreshness(uint32_t now) {
-  char t[20];
-  uint16_t c;
-  if (view.netState == NET_CONNECTING) { strcpy(t, "WiFi..."); c = WARN; }
-  else if (view.netState == NET_OFFLINE) { strcpy(t, "no WiFi"); c = BAD; }
-  else if (view.lastOkMs == 0) { strcpy(t, "loading..."); c = DIM; }
-  else {
-    uint32_t age = (now - view.lastOkMs) / 1000;
-    if (age <= 10) { strcpy(t, "LIVE"); c = GOOD; }
-    else { snprintf(t, sizeof t, "%lus old", (unsigned long)age); c = age > 30 ? BAD : WARN; }
-  }
-  tft.setTextSize(1);
-  tft.setTextColor(c, BG);
-  tft.setCursor(254, 228);
-  tft.printf("%10s", t);
-}
-
-void drawPortalPage() {
-  tft.fillRect(0, 21, 320, 219, BG);
-  textAt(12, 30, 2, ACCENT, "WiFi setup");
-  textAt(12, 58, 1, FG, "No known WiFi here. To add one:");
-  textAt(12, 76, 1, FG, "1. On your phone, join WiFi:");
-  textAt(24, 90, 2, FG, "Skywatch-Setup");
-  textAt(12, 114, 1, FG, "2. A page opens (or visit 192.168.4.1)");
-  textAt(12, 130, 1, FG, "3. 'Configure WiFi' > pick network > Save");
-  textAt(12, 154, 1, DIM, "Only 2.4 GHz networks. Saved ones are kept.");
-  textAt(12, 170, 1, DIM, "Retries known WiFi automatically in 5 min.");
-  textAt(12, 196, 1, DIM, "Right button: cancel and retry now");
-}
-
-void drawInfoPage() {
-  tft.fillRect(0, 21, 320, 219, BG);
-  char b[64];
-  textAt(12, 28, 2, ACCENT, "Info");
-  snprintf(b, sizeof b, "WiFi:     %.24s (%d dBm)", view.ssid, WiFi.RSSI());
-  textAt(12, 52, 1, FG, b);
-  snprintf(b, sizeof b, "Settings: http://" HOSTNAME ".local");
-  textAt(12, 66, 1, FG, b);
-  snprintf(b, sizeof b, "      or: http://%s", view.ip);
-  textAt(12, 78, 1, FG, b);
-  snprintf(b, sizeof b, "Password: %s  (user: admin)", devicePw);
-  textAt(12, 92, 1, ACCENT, b);
-  snprintf(b, sizeof b, "Location: %.4f, %.4f", homeLat, homeLon);
-  textAt(12, 108, 1, FG, b);
-  snprintf(b, sizeof b, "          %s", locSource);
-  textAt(12, 120, 1, DIM, b);
-  snprintf(b, sizeof b, "Firmware %s, up %lu min, %u KB free", FW_VERSION, (unsigned long)(millis() / 60000), ESP.getFreeHeap() / 1024);
-  textAt(12, 136, 1, DIM, b);
-  textAt(12, 160, 1, BAR, "LEFT  tap: next plane    hold: standby");
-  textAt(12, 174, 1, BAR, "RIGHT tap: sound on/off  hold: this page");
-  textAt(12, 188, 1, BAR, "RIGHT hold 8s: add WiFi network");
-  textAt(12, 202, 1, BAR, "BOTH  hold 10s: factory reset");
-  textAt(12, 216, 1, BAR, "SCREEN tap: next plane   hold: this page");
-  textAt(12, 222, 1, DIM, "Closes by itself in 30 s");
-}
-
-// ================================================================
-// Buttons
-// ================================================================
-Btn btnA = { BTN_A, false, 0, false, false };
-Btn btnB = { BTN_B, false, 0, false, false };
-
-// returns 0 none, 1 tap, 2 hold 2 s, 3 hold 8 s
-int readButton(Btn &b, uint32_t now) {
-  bool down = digitalRead(b.pin) == LOW;
-  int ev = 0;
-  if (down && !b.down) { b.down = true; b.t0 = now; b.longFired = b.vlongFired = false; }
-  else if (down && b.down) {
-    if (!b.longFired && now - b.t0 > 2000) { b.longFired = true; ev = 2; }
-    if (!b.vlongFired && now - b.t0 > 8000) { b.vlongFired = true; ev = 3; }
-  } else if (!down && b.down) {
-    b.down = false;
-    if (now - b.t0 > 40 && !b.longFired) ev = 1;
-  }
-  return ev;
-}
-
-void toast(const char *msg, uint32_t now) {
-  strlcpy(toastText, msg, sizeof toastText);
-  toastUntil = now + 2000;
-}
-
-// The backlight is wired straight to 3V3, so "off" = black screen + no drawing.
-bool screenBlank = false;
-void setBlank(bool on) {
-  if (on == screenBlank) return;
-  screenBlank = on;
-  tft.fillScreen(BG);
-  if (!on) { drawMenuBar(); forceRedraw = true; }
-}
-
-void enterStandby(bool on) {
-  standby = on;
-  if (!on) wakeUntil = millis() + 30000;
-  setBlank(on);
-}
-
-void wakeScreen(uint32_t now) {
-  standby = false;
-  wakeUntil = now + 30000;
-  setBlank(false);
-  click();
-}
-
-void handleButtons(uint32_t now) {
-  int a = readButton(btnA, now);
-  int b = readButton(btnB, now);
-
-  // both held 10 s: factory reset
-  if (btnA.down && btnB.down) {
-    uint32_t held = now - max(btnA.t0, btnB.t0);
-    if (held > 3000) {
-      char m[40];
-      snprintf(m, sizeof m, "Factory reset in %lu s - release to cancel", (unsigned long)(10 - min<uint32_t>(held / 1000, 10)));
-      toast(m, now);
-    }
-    if (held > 10000) { toast("Resetting...", now); drawToast(); factoryReset(); }
-    return;
-  }
-  if (!a && !b) return;
-
-  // any press wakes the screen first
-  if (screenBlank && (a == 1 || b == 1)) { wakeScreen(now); return; }
-
-  if (a == 1) { click(); if (page == PAGE_INFO) { page = PAGE_MAIN; forceRedraw = true; } else nextPlane(now); }
-  if (a == 2) { click(); enterStandby(!standby); }
-  if (b == 1) {
-    click();
-    if (view.netState == NET_PORTAL) { portalCancel = true; return; }
-    cfg.sound = !cfg.sound;
-    saveSettings();
-    toast(cfg.sound ? "Sound on" : "Sound off", now);
-    drawMenuBar();
-  }
-  if (b == 2) {
-    click();
-    page = page == PAGE_INFO ? PAGE_MAIN : PAGE_INFO;
-    pageSince = now;
-    forceRedraw = true;
-    toast("Keep holding 6 s more to add WiFi", now);
-  }
-  if (b == 3) {
-    buzz(800, 200);
-    page = PAGE_MAIN;
-    portalRequest = true;
-    toast("Opening WiFi setup...", now);
-  }
-}
-
-// ================================================================
-// Touch (XPT2046 on the display board, shares the display's SPI bus)
-// Tap = next plane / close info page, hold 1.5 s = info page,
-// any touch wakes a blank screen. Raw positions are logged on serial
-// (used later to calibrate on-screen touch areas).
-// ================================================================
-static int16_t bestTwoAvg(int16_t a, int16_t b, int16_t c) {
-  int16_t ab = abs(a - b), ac = abs(a - c), bc = abs(b - c);
-  if (ab <= ac && ab <= bc) return (a + b) / 2;
-  if (ac <= ab && ac <= bc) return (a + c) / 2;
-  return (b + c) / 2;
-}
-
-// Returns pressure (0 = not touched) and raw x / y (0-4095)
-int readTouchRaw(int16_t &rx, int16_t &ry) {
-  if (digitalRead(TOUCH_IRQ) == HIGH) return 0;      // cheap check, no SPI traffic
-  SPI.beginTransaction(SPISettings(2000000, MSBFIRST, SPI_MODE0));
-  digitalWrite(TOUCH_CS, LOW);
-  SPI.transfer(0xB1);
-  int16_t z1 = SPI.transfer16(0xC1) >> 3;
-  int z = z1 + 4095;
-  int16_t z2 = SPI.transfer16(0x91) >> 3;
-  z -= z2;
-  int16_t d[6];
-  SPI.transfer16(0x91);                               // first reading is noisy
-  d[0] = SPI.transfer16(0xD1) >> 3;
-  d[1] = SPI.transfer16(0x91) >> 3;
-  d[2] = SPI.transfer16(0xD1) >> 3;
-  d[3] = SPI.transfer16(0x91) >> 3;
-  d[4] = SPI.transfer16(0xD0) >> 3;                   // last one powers down
-  d[5] = SPI.transfer16(0) >> 3;
-  digitalWrite(TOUCH_CS, HIGH);
-  SPI.endTransaction();
-  if (z < 300) return 0;
-  rx = bestTwoAvg(d[0], d[2], d[4]);
-  ry = bestTwoAvg(d[1], d[3], d[5]);
-  return z;
-}
-
-void handleTouch(uint32_t now) {
-  static bool down = false, held = false;
-  static uint32_t t0 = 0, lastPoll = 0, lastSeen = 0;
-  if (now - lastPoll < 25) return;
-  lastPoll = now;
-
-  int16_t x = 0, y = 0;
-  if (readTouchRaw(x, y)) {
-    lastSeen = now;
-    if (!down) {
-      down = true; held = false; t0 = now;
-      Serial.printf("Touch raw %d,%d\n", x, y);
-    } else if (!held && !screenBlank && now - t0 > 1500) {
-      held = true;
-      click();
-      page = page == PAGE_INFO ? PAGE_MAIN : PAGE_INFO;
-      pageSince = now;
-      forceRedraw = true;
-    }
-    return;
-  }
-  if (down && now - lastSeen > 80) {                  // released (ignores short dropouts)
-    down = false;
-    if (held || lastSeen - t0 < 30) return;
-    if (screenBlank) { wakeScreen(now); return; }
-    click();
-    if (page == PAGE_INFO) { page = PAGE_MAIN; forceRedraw = true; }
-    else nextPlane(now);
-  }
-}
+#include "ui_app.h"
 
 // ================================================================
 // Web server + OTA lifecycle (core 1)
@@ -1730,15 +1256,22 @@ void startServices() {
     ArduinoOTA.onStart([]() {
       otaActive = true;
       disableLoopWDT();
-      tft.fillScreen(BG);
-      textAt(12, 100, 2, ACCENT, "Updating firmware...");
+      if (lgDirty) logSave();
+      tft.fillScreen(C_BLACK);
+      tft.setTextSize(2);
+      tft.setTextColor(C_AMBER);
+      tft.setCursor(12, 100);
+      tft.print("Updating firmware...");
     });
     ArduinoOTA.onProgress([](unsigned int done, unsigned int total) {
-      tft.fillRect(12, 130, (int)(296.0 * done / total), 10, ACCENT);
+      tft.fillRect(12, 130, (int)(296.0 * done / total), 10, C_AMBER);
     });
-    ArduinoOTA.onEnd([]() { textAt(12, 150, 1, GOOD, "Done - restarting"); });
+    ArduinoOTA.onEnd([]() { tft.setTextSize(1); tft.setTextColor(C_GREEN); tft.setCursor(12, 150); tft.print("Done - restarting"); });
     ArduinoOTA.onError([](ota_error_t e) {
-      textAt(12, 150, 1, BAD, "Update failed - restarting");
+      tft.setTextSize(1);
+      tft.setTextColor(C_RED);
+      tft.setCursor(12, 150);
+      tft.print("Update failed - restarting");
       delay(1500);
       ESP.restart();
     });
@@ -1749,6 +1282,9 @@ void startServices() {
     server.on("/wifiadd", HTTP_POST, handleWifiAdd);
     server.on("/wifidel", HTTP_POST, handleWifiDel);
     server.on("/restart", HTTP_POST, handleRestart);
+    server.on("/screen.bmp", HTTP_GET, handleScreenBmp);
+    server.on("/demo", HTTP_GET, handleDemoWeb);
+    server.on("/calibrate", HTTP_GET, handleCalibrateWeb);
     httpUpdater.setup(&server, "/update", "admin", devicePw);
     servicesInit = true;
   } else {
@@ -1793,7 +1329,7 @@ void setup() {
   pinMode(TOUCH_IRQ, INPUT_PULLUP);
 
   esp_reset_reason_t why = esp_reset_reason();
-  Serial.printf("\nSKYWATCH %s start, reset reason %d%s\n", FW_VERSION, why,
+  Serial.printf("\nFLIGHTAGOTCHI %s start, reset reason %d%s\n", FW_VERSION, why,
                 why == ESP_RST_BROWNOUT ? " (POWER DIP)" : "");
 
   lock = xSemaphoreCreateMutex();
@@ -1801,18 +1337,25 @@ void setup() {
   loadWifiList();
   loadDevicePassword();
   loadSavedLocation();
+  logLoad();
+  loadTouchCal();
+  buildSkyline();
   memset(&shared, 0, sizeof shared);
-  memset(beeped, 0, sizeof beeped);
   strlcpy(shared.loc, homeKnown ? locSource : "searching...", sizeof shared.loc);
   shared.netState = NET_CONNECTING;
   setenv("TZ", cfg.tz, 1);
   tzset();
 
   startDisplay();
-  drawMenuBar();
-  textAt(12, 60, 3, ACCENT, "SKYWATCH");
-  textAt(12, 94, 1, DIM, "v" FW_VERSION "  -  starting");
-  if (why == ESP_RST_BROWNOUT) textAt(12, 110, 1, BAD, "Restarted after a power dip");
+  tft.setTextColor(C_AMBER);
+  tft.setTextSize(3);
+  tft.setCursor(32, 90);
+  tft.print("flightagotchi");
+  tft.setTextSize(1);
+  tft.setTextColor(C_DIM);
+  tft.setCursor(32, 124);
+  tft.print("v" FW_VERSION "  -  waking up");
+  if (why == ESP_RST_BROWNOUT) { tft.setTextColor(C_RED); tft.setCursor(32, 140); tft.print("Restarted after a power dip"); }
 
   // Backup: hold BOOT during start to forget all WiFi networks
   for (int i = 0; i < 15; i++) {
@@ -1823,7 +1366,9 @@ void setup() {
       xSemaphoreGive(lock);
       WiFi.disconnect(true, true);
       buzz(800, 300);
-      textAt(12, 126, 1, WARN, "WiFi list cleared");
+      tft.setTextColor(C_YELLOW);
+      tft.setCursor(32, 156);
+      tft.print("WiFi list cleared");
       break;
     }
     delay(100);
@@ -1834,29 +1379,30 @@ void setup() {
   netHeartbeat = millis();
   xTaskCreatePinnedToCore(netTask, "net", 16384, nullptr, 1, nullptr, 0);
 
-  tft.fillScreen(BG);
-  drawMenuBar();
+  tft.fillScreen(C_BLACK);
+  forceRedraw = true;
+  faceEvent(M_YAWN, 2200, millis());
+  play(MEL_HELLO);
   enableLoopWDT();
 }
 
 void loop() {
-  static uint32_t lastSeq = 0xFFFFFFFF, lastTick = 0, lastLocSeq = 0;
-  static uint32_t lastKeep = 0, lastRepaint = 0, lastRestart = 0, lastLight = 0;
-  static char shownHex[8] = "-";
-  static bool shownRoute = false, toastShown = false;
+  static uint32_t lastSeq = 0xFFFFFFFF, lastLocSeq = 0;
+  static uint32_t lastKeep = 0, lastRestart = 0, lastLight = 0, lastFrame = 0;
   static int shownNet = -1;
-  static int x = -40, cloudX = 0;
   uint32_t now = millis();
 
   serviceNetwork();
   if (otaActive) return;
   handleButtons(now);
+  handleSerial(now);
+  soundTick(now);
+  logTick(now);
 
   // Watchdog for the network task
   if (now - netHeartbeat > 180000) { Serial.println("Network task stuck - restarting"); delay(200); ESP.restart(); }
-
   // Daily fresh start at 4 am (if running > 20 h)
-  if (now > 20UL * 3600 * 1000 && localHour() == 4) { Serial.println("Daily restart"); delay(200); ESP.restart(); }
+  if (now > 20UL * 3600 * 1000 && localHour() == 4) { if (lgDirty) logSave(); Serial.println("Daily restart"); delay(200); ESP.restart(); }
 
   xSemaphoreTake(lock, portMAX_DELAY);
   bool fresh = shared.seq != lastSeq;
@@ -1869,88 +1415,37 @@ void loop() {
   // Blank screen: standby, or night-off (a press / touch shows it for 30 s)
   if (now - lastLight > 1000) {
     lastLight = now;
-    bool night = inHours(localHour(), cfg.dimFrom, cfg.dimTo);
-    setBlank(standby || (night && cfg.nightOff && now > wakeUntil));
+    setBlank(standby || (sleepHours() && cfg.nightOff && now > wakeUntil));
   }
   if (screenBlank) { shownNet = -1; delay(20); return; }
 
-  // Setup portal page
+  // Display self-repair: refresh the controller settings, full re-init every 10 min
+  if (now - lastKeep > 1000) { lastKeep = now; displayKeepAlive(); }
+  if (now - lastRestart > 600000 || displaySpeedChanged) {
+    lastRestart = now;
+    displaySpeedChanged = false;
+    startDisplay();
+    forceRedraw = true;
+  }
+
+  // WiFi setup portal page
   if (view.netState == NET_PORTAL) {
-    if (shownNet != NET_PORTAL) { drawMenuBar(); drawPortalPage(); shownNet = NET_PORTAL; }
-    if (now - lastKeep > 1000) { lastKeep = now; displayKeepAlive(); }
-    if (toastUntil > now && !toastShown) { drawToast(); toastShown = true; }
+    if (shownNet != NET_PORTAL || toastUntil > now) {
+      renderBands(tftSink, 0, MENU_H, drawMenuBar, C_BAR);
+      if (shownNet != NET_PORTAL) renderBands(tftSink, PAGE_Y, PAGE_H, drawPortalPage);
+      shownNet = NET_PORTAL;
+    }
     delay(20);
     return;
   }
   if (shownNet == NET_PORTAL) forceRedraw = true;
   shownNet = view.netState;
 
-  // Info page (auto-closes after 30 s)
-  if (page == PAGE_INFO) {
-    if (now - pageSince > 30000) { page = PAGE_MAIN; forceRedraw = true; }
-    else if (forceRedraw) { drawInfoPage(); forceRedraw = false; }
-  }
+  uiFrame(now, fresh);
 
-  if (page == PAGE_MAIN && (now - lastTick >= 250 || fresh)) {
-    lastTick = now;
-    choosePlane(now);
-    if (selIdx >= 0 && !selRouteLoaded) {
-      xSemaphoreTake(lock, portMAX_DELAY);
-      selRouteLoaded = cachedRoute(view.p[selIdx].callsign, selRoute);
-      xSemaphoreGive(lock);
-      if (!view.p[selIdx].callsign[0]) { selRouteLoaded = true; memset(&selRoute, 0, sizeof selRoute); }
-    }
-    static uint32_t lastRouteCheck = 0;
-    if (selIdx >= 0 && selRouteLoaded && now - lastRouteCheck > 5000) {
-      lastRouteCheck = now;
-      RouteView rv = decideRoute(selRoute, view.p[selIdx]);
-      if (rv.kind * 100 + rv.a * 10 + rv.b != shownRouteKey) forceRedraw = true;
-    }
-    const char *hexNow = selIdx >= 0 ? selHex : "";
-    if (forceRedraw || strcmp(hexNow, shownHex) != 0 || selRouteLoaded != shownRoute) {
-      if (strcmp(hexNow, shownHex) != 0) x = -40;
-      drawCard(now);
-      strcpy(shownHex, hexNow);
-      shownRoute = selRouteLoaded;
-      forceRedraw = false;
-    }
-    drawLive(now);
-    if (toastUntil <= now) drawMenuRight(now);
-    drawFreshness(now);
-  }
-
-  // Toast on the menu bar
-  if (toastUntil > now) { drawToast(); toastShown = true; }
-  else if (toastShown) { toastShown = false; drawMenuBar(); if (page == PAGE_MAIN) drawMenuRight(now); }
-
-  // Display self-repair
-  if (now - lastKeep > 1000) { lastKeep = now; displayKeepAlive(); }
-  if (now - lastRestart > 600000) {
-    lastRestart = lastRepaint = now;
-    startDisplay();
-    drawMenuBar();
-    forceRedraw = true;
-  } else if (now - lastRepaint > 60000) {
-    lastRepaint = now;
-    drawMenuBar();
-    forceRedraw = true;
-  }
-
-  // Animation lane
-  lane.fillScreen(SKY);
-  if (page == PAGE_MAIN && selIdx >= 0) {
-    const Plane &f = view.p[selIdx];
-    bool right = f.track < 180;
-    int speed = constrain((int)(f.gs / 120), 1, 5);
-    int px = right ? x : 320 - 30 - x;
-    drawPlaneIcon(lane, px, LANE_H / 2, FG, right);
-    x += speed;
-    if (x > 350) x = -40;
-  } else {
-    cloudX = (cloudX + 1) % 400;
-    drawCloud(lane, 360 - cloudX - 40, 16, CLOUD);
-    drawCloud(lane, (560 - cloudX) % 400 - 40, 20, CLOUD);
-  }
-  if (page == PAGE_MAIN) tft.drawRGBBitmap(0, LANE_Y, lane.getBuffer(), 320, LANE_H);
-  delay(16);
+  // ~30 frames per second
+  uint32_t spent = millis() - lastFrame;
+  if (spent < 33) delay(33 - spent);
+  else delay(1);
+  lastFrame = millis();
 }
