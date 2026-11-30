@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.9.0: the mascot boards the plane
+- New UI: a living sky above, the eyes or a boarding pass below. When a plane comes, the eyes' face plate flies up and docks into a chibi plane-mascot in the airline's colours. The pass prints top-down, with flipping codes. When it leaves, everything reverses.
+- Real airline logos (66 airlines) on the boarding pass and in the logbook.
+- 10 chibi aircraft, drawn anti-aliased with outlines, shading, spinning rotors, night lights and contrails.
+- Dot-matrix typography, a glass clock card, a weather card and a tag under the plane.
+- The boarding pass shows route progress, km to go and ETA; it's cream by day and dark at night.
+- Overhead "pop" with sparkles. Tap the plane to make it hop with hearts or notes; poke the eyes; tap the sky for weather.
+- New sounds: hop, dock, land.
+- Scene compositor with dirty rectangles and alpha blending.
+- Desktop simulator (`tools/sim`) that runs the real UI code on a PC.
+- Removed: the full-screen flyover mode, drawn airline badges and the old sprites.
+
 ## 0.8.0: info first
 - Three screen modes:
   - **Idle:** sky, big eyes and a big clock.

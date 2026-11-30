@@ -1,131 +1,145 @@
-# The mascot UI
+# The UI
 
-The main screen has three modes. The flight information always comes first; the eyes and the sky are there for character.
+The screen is a little world with one character. The design language mixes three things:
+- a living pixel-art sky;
+- Nothing-style eyes;
+- dot-matrix type, with one red accent.
 
-| Mode | When | Layout |
-|---|---|---|
-| **Idle** | no plane nearby | sky (18-109), big eyes (110-179), big clock + weather (180-239) |
-| **Track** | a plane is within range | flight number, airline and badge, a **big route**, type (18-121) with the eyes in a small panel at the top right; altitude / speed / distance (122-157); a sky strip where the plane moves along its pass (158-219); status line (220-239) |
-| **Flyover** | the plane reaches its closest point (about 8 s) | the whole top becomes sky with the plane at **2x size** sweeping across, a caption (flight, airline, type, route, altitude), and the big eyes reacting underneath, with a sound |
+![arrival](designs/screens/arrival.gif) ![overhead](designs/screens/overhead.gif)
 
-Screens: [idle](designs/screen_v2_idle.png), [track](designs/screen_v2_track.png), [flyover at night](designs/screen_v2_flyby.png), [flyover by day](designs/screen_v2_flyby_day.png).
+## Layout
 
-Both eyes always stay the same size and move together. The small eye panel is drawn by sampling the full-size eyes, so every expression also works small.
+| Band | Rows | Idle | A plane is near |
+|---|---|---|---|
+| Menu bar | 0-15 | name, temperature, clock, live dot | same (toasts appear here) |
+| Sky | 16-123 | real sky, a glass clock card | the plane mascot flying its real pass, with a tag ("closest 0.5 km in 0:20") |
+| Panel | 124-239 | the eyes on their face plate | a boarding pass |
 
-## The sky
+## The story of a plane
 
-- **Colours** follow the real sun. Sunrise and sunset come from Open-Meteo, and the gradient eases through night, dawn, morning, day, golden hour, sunset and dusk.
-- **The sun** arcs across the sky through the day. **The moon** appears at night, showing its real phase.
-- **The weather**:
-  - clouds match the cloud cover and drift with the wind;
-  - drizzle and rain show as streaks;
-  - thunderstorms flash, and the eyes jump;
-  - fog and smog (when AQI is above 100) add a brownish haze near the ground.
-- **The plane** is drawn as the right silhouette for its type, painted in its airline's colours:
-  - Its position across the screen is how far along its pass it is. It crosses the middle at its closest point, and flies left or right to match its real heading.
-  - Its height on screen comes from its altitude.
-  - Above 26,000 ft by day it leaves a contrail.
-  - At night it turns dark with lit windows, a red beacon and a white strobe.
+1. **Arrival.** A plane comes within range. The eyes' face plate lifts off the panel, flies up and docks into the plane's visor. The plane is now the mascot: a chibi aircraft of the right kind, painted in the airline's colours.
+2. **Printing.** The boarding pass prints top to bottom behind a red line. The airport codes and the flight number flip like a departure board.
+3. **Tracking.** The plane's position across the sky is its real progress through the pass, with the middle being the closest point. Its height is its altitude. It faces the way it is really flying, gently bobs, and keeps its eyes on the road.
+4. **Overhead.** At the closest point the plane "pops": it grows, sparkles burst, and its face shows a reaction for its kind (star eyes for a 747 or A380, heart eyes for a Cessna, red determined eyes for a fighter). It looks down at you, and a short sound plays if it's passing close.
+5. **Departure.** The plane flies off, the pass reprints back to the idle panel, and the eyes drop home with a little bounce.
 
-## Aircraft kinds
+Tapping the pass switches to the next nearby plane: the old plane puffs away and the pass reprints.
 
-These are worked out from the ICAO type code, falling back to the ADS-B category and the military flag.
+## The boarding pass
 
-| Kind | Examples | While watching | When it is overhead | Sound |
-|---|---|---|---|---|
-| narrowbody | A320, 737 | focused | joy (^ ^, blush, notes) | chime |
-| widebody | 787, 777, A350 | focused | wow (big eyes, o mouth) | rising chime |
-| jumbo / superjumbo | 747, A380 | wow | starstruck (star eyes, sparkles) | fanfare |
-| turboprop | ATR, Q400 | happy | laugh (> <) | bouncy |
-| business jet | Citation, Gulfstream | smug | wink | posh |
-| light aircraft | Cessna 172 | cute | love (heart eyes) | tweet |
-| helicopter | H145, Dhruv | curious | dizzy (spiral eyes) | whup-whup |
-| cargo | FedEx, DHL, Blue Dart | curious (?) | curious | boxy |
-| fighter | Su-30, Rafale | determined (red eyes) | alert (!) | alarm |
-| military transport | C-17, C-130 | suspicious | grumpy | march |
+```
+[logo]  AIRLINE NAME                 | FLIGHT
+        KIND  TYPE                   | 6E2145
+DEL  ✈─────────·········  BOM        | ALT FT   14,000 ▲
+Delhi                      Mumbai    | DIST KM  3.1 NE
+1,150 KM TO GO  ~2H 05M              | 611 KM/H
+```
 
-## Sounds
-
-Short and soft. The buzzer is only driven for a small part of each cycle, and notes glide in pitch for chirps and whooshes. A background task plays them, so the animation never pauses.
-
-| Sound | When |
+| Part | What it shows |
 |---|---|
-| tiny blip | a tap or button |
-| boo-ip, he-he-he, pew, hmph | poking the eyes (hmph after 8 pokes) |
-| ding-dong up | narrowbody flyover |
-| three-note rise | widebody |
-| fanfare with a sparkle | 747 / A380 |
-| bip-bop-bip | turboprop |
-| tweet tweet | light aircraft |
-| posh two-note | business jet |
-| soft whup-whup | helicopter |
-| whoosh (a falling glide) | fighter |
-| two calm notes | military transport |
-| bo-bo-bip | cargo |
-| sparkle arpeggio | a new airline in the logbook |
-| bweep! / yawn | startup / waking the screen |
+| Logo | the real airline logo |
+| Route line | progress along the route: distance flown ÷ (flown + to go) |
+| ETA | distance to go at cruise speed, plus descent |
+| Stub (right) | the live numbers, refreshed every second |
+| Colours | cream paper by day, dark card at night |
 
-Flyover sounds only play for planes within the chime distance, and never in quiet hours or when sound is off. Interface blips follow the sound switch. To try them all over USB serial, send `sound <name>` (for example `sound jumbo`).
+If the route isn't known, the callsign is shown big instead.
 
-## Moods without a plane
+## The plane mascots
 
-| Situation | Mood |
+There are 10 chibi aircraft, shown in [plane_mascots.png](designs/plane_mascots.png): light, turboprop, bizjet, narrowbody, widebody, 747, A380, helicopter, fighter and military transport.
+- **Drawing:** they are drawn smoothly (anti-aliased) with an outline and belly shading.
+- **Livery:** the tail and stripe come from the airline's colours.
+- **Cargo and military:** these have no windows, and military planes are olive.
+- **Night:** the body is dark, windows glow, a red beacon blinks and the tail strobe flashes.
+- **Moving parts:** helicopter rotors and propellers spin.
+- **Contrails:** above 26,000 ft in daylight the plane leaves a contrail.
+
+## The eyes
+
+There are 30 expressions, shown in [expressions.png](designs/expressions.png):
+- **Movement:** the eyes ease between expressions, blink on their own, and always move together at the same size.
+- **On the panel:** they are full size.
+- **In a plane's visor:** they're drawn smaller and anti-aliased, with closer spacing.
+
+| When | Mood |
 |---|---|
-| default | idle: looks around, blinks, glances at the sun or moon |
-| rain or drizzle | wet: raindrops fall on the eyes |
-| above 38 °C | hot: sweat and steam |
-| below 8 °C | cold: shivering |
-| AQI 200+ or fog | squint |
-| no plane for 15 minutes | bored |
+| idle, day | looks around, glances at the clock, the sun or the moon |
+| rain / hot / cold / smog | wet / sweating / shivering / squinting |
 | night hours | sleepy, then asleep with floating z's |
-| morning (end of night hours) and wake-up | yawn |
 | no Wi-Fi | sad, with "..." |
-| new airline added to the logbook | starstruck |
-
-Poking the eyes (tapping them) gives a random reaction: poked, wink, laugh, shock, love or happy. Five quick pokes make it dizzy. Eight make it grumpy.
-
-The full set of expressions is in [designs/expressions.png](designs/expressions.png).
+| no plane for 15 min | bored |
+| new airline in the logbook | starstruck and confetti |
 
 ## Touch
 
-The first time you touch the screen, it runs a 3-point touch setup. It's resistive touch, so press firmly.
+| Touch | Does |
+|---|---|
+| **The plane** (tap) | it hops, with hearts or notes and a giggle |
+| **The plane** (hold) | demo flyover |
+| **The eyes** (tap) | poke: wink, laugh, shock, love... Five quick pokes make it dizzy, eight make it grumpy |
+| **The eyes** (hold) | demo flyover |
+| **The sky** (tap) | weather card |
+| **The sky** (hold) | info page |
+| **The boarding pass / panel** (tap) | next plane |
+| **The boarding pass / panel** (hold) | logbook |
+| **Swipe** | pages: main, logbook, info |
 
-| Where | Tap | Hold 1.2 s |
-|---|---|---|
-| Sky | idle: weather card; track: replay the flyover | info page |
-| Eyes | poke | demo flyover (cycles through 12 aircraft and airlines; good for filming) |
-| Info / clock | next plane | logbook |
-| Anything during a flyover | ends it early | |
+The first touch runs a 3-point touch setup. On the info page, hold the screen (or hold the left button) to run it again.
 
-- **Swipe left or right** to move between pages: main, logbook and info.
-- **On the info page,** holding the screen, or holding the left button, runs the touch setup again.
+## Sounds
+
+Short and soft. A background task plays them with pitch glides, and the buzzer is driven gently.
+
+| Sound | When |
+|---|---|
+| blip | a tap or button |
+| boing | tapping the plane |
+| boo-ip, he-he-he, pew, hmph | pokes |
+| a tune per aircraft kind | at the closest point, if it passes within the chime distance |
+| sparkle arpeggio | new airline |
+| whoop-tick / whee-tup | eyes docking and landing (demo only) |
+
+Flyover sounds respect the sound switch and quiet hours. To hear any sound over USB serial, send `sound <name>`.
 
 ## Logbook
 
-It counts every plane that comes within the "show planes within" distance. Each plane is counted once:
+It counts every plane that comes within range, once each:
+- planes in total and today, plus the closest and highest;
+- the airline logos you've collected;
+- counts per aircraft kind.
 
-- planes in total and today, plus the closest, highest and fastest;
-- counts per aircraft kind;
-- an airline sticker book, where badges light up as you spot each airline.
+## Desktop simulator
 
-The logbook is stored in flash and survives restarts and updates. A factory reset clears it.
+`tools/sim` compiles the real UI code on a PC and renders frames to PNG or GIF. Every screenshot here comes from it.
 
-## Testing from a computer (USB serial, 115200)
+```
+powershell -File tools/sim/build.ps1
+build/sim.exe tools/sim/scenes/tour.txt build/sim_out
+python tools/sim/render.py build/sim_out build/sim_png
+```
+
+Scene files can do all of the following:
+- set the time and weather;
+- inject planes with routes;
+- send any serial command (`demo`, `tap`, `hop`, `pop`, `mood`...);
+- save frames.
+
+## Serial commands (USB, 115200)
 
 | Command | Does |
 |---|---|
 | `shot` | streams a screenshot (`tools/serial_to_png.py` turns it into a PNG) |
-| `sheet` | streams every expression (for `docs/designs/expressions.png`) |
+| `sheet` | streams every expression |
+| `demo` / `demo jumbo UAE` / `demo wide FDX 1` | demo flyover (the last form is cargo) |
+| `pop`, `hop` | overhead moment, plane hop |
 | `mood wow` | holds one expression for 20 s |
-| `demo` / `demo jumbo UAE` / `demo wide FDX 1` | a demo flyover; the third form is cargo |
-| `fly` | replays the big flyover for the current plane |
-| `sound jumbo` | plays a sound effect |
-| `sky 19:10 61 90 180 24` | previews the sky at a time with a weather code, cloud %, AQI and temperature; `sky off` ends it |
+| `sky 19:10 61 90 180 24` | previews time, weather code, cloud %, AQI and temperature; `sky off` ends it |
+| `sound jumbo` | plays a sound |
 | `tap x y`, `hold x y`, `swipe l` | pretend touches |
-| `page log`, `page info`, `page cal` | open a page |
+| `page log` / `page info` / `page cal` | open a page |
+| `stat` | frame rate and memory |
 
-On the web page (`http://skywatch.local`), the **Fun** section has a screenshot of the display (`/screen.bmp`), a demo flyover button and touch recalibration.
+## Airline logos
 
-## Airline badges
-
-`tools/gen_assets.py` draws 59 simplified airline badges and generates `assets.h`. To use an official logo instead, save it as a square PNG at `assets/airline_logos/<ICAO>.png` (for example `IGO.png`) and run the script again.
+`assets/airline_logos/<ICAO>.png` holds real logos. They came from Google Flights' public 70 px icons, or from Aviasales where Google had none. `tools/gen_assets.py` scales them to 32x32 tiles. Airlines without a PNG (currently UPS, DHL and military) get a drawn badge.

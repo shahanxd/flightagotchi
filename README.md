@@ -1,24 +1,32 @@
 # flightagotchi
 
-A desk gadget that tells you which plane is flying over you right now, with a
-little mascot that watches it go by. An ESP32 and a 2.8" screen in a retro computer case.
+A desk gadget that tells you which plane is flying over you right now. An ESP32 and a
+2.8" screen in a little case, with a mascot that lives in it.
 
-A plane passes overhead and it flies across a live sky on the screen (real time of day,
-real weather, real moon phase) in its airline's colours. Two expressive eyes follow it and
-react to what it is (stars for an A380, heart eyes for a Cessna, red eyes for a fighter jet),
-the card shows its flight number, aircraft and route, and the buzzer plays a tune.
+When a plane comes near:
+- **The mascot boards it.** Its eyes jump up and become the face of a chibi plane in the airline's colours.
+- **The plane flies its real pass** across a live sky: real time of day, weather, sun and moon.
+- **A boarding pass prints** with the real airline logo, the route, its progress and the live numbers.
+- **At the closest point it pops,** reacting to what it is: star eyes for an A380, heart eyes for a Cessna, red eyes for a fighter jet.
 
-![expressions](docs/designs/expressions.png)
+![arrival](docs/designs/screens/arrival.gif) ![overhead](docs/designs/screens/overhead.gif)
+
+| | | |
+|---|---|---|
+| ![](docs/designs/screens/idle_day.png) | ![](docs/designs/screens/pass_day.png) | ![](docs/designs/screens/pass_night.png) |
+| ![](docs/designs/screens/pass_rain_cargo.png) | ![](docs/designs/screens/weather_popup.png) | ![](docs/designs/screens/logbook.png) |
 
 Live data comes from free public ADS-B feeds. There are no API keys, no SD card and
 no app to install. Once it's sealed in the case it configures, updates and repairs itself.
 
 ## Features
 
-- **A mascot.** Two eyes with 30 expressions, reacting to aircraft kinds, weather,
-  time of day and pokes. See [docs/mascot.md](docs/mascot.md).
+- **A mascot that becomes the plane.** Nothing-style eyes with 30 expressions, 10 chibi
+  aircraft, smooth transitions, particles and soft sounds. See [docs/mascot.md](docs/mascot.md).
+- **A boarding pass.** Real airline logos, big dot-matrix airport codes, route progress, ETA and live numbers.
 - **Live sky.** Sunrise/sunset colours, clouds, rain, storms, smog, sun and moon (Open-Meteo).
-- **Logbook.** Planes spotted, aircraft kinds, records and an airline sticker book.
+- **Touch everything.** Tap the plane, poke the eyes, tap the sky for weather, swipe pages.
+- **Logbook.** Planes spotted, aircraft kinds, records and the airlines you've collected.
 - **Real-time tracking.** It polls the nearest planes every 3 s and predicts where
   each one will be, so it shows a plane *before* it reaches you, not after.
 - **Correct routes.** Two route databases are checked against the plane's actual
@@ -47,17 +55,20 @@ Wiring: [docs/wiring.md](docs/wiring.md).
 
 ```
 firmware/
-  flight_tracker/      main firmware (Arduino sketch)
+  flight_tracker/      main firmware (Arduino sketch); ui_*.h = the UI, model.h = data model
     config_local.example.h   copy to config_local.h for private values
   display_test/        hardware test sketch (screen colours, buzzer)
 tools/
-  gen_assets.py        draws aircraft sprites + airline badges -> assets.h
+  gen_assets.py        plane mascots, logo tiles, dot font -> assets.h
+  sim/                 desktop simulator: runs the real UI code on a PC, renders PNG / GIF
   serial_cmd.ps1       sends test commands over USB and saves the reply
   serial_to_png.py     turns serial screenshots / expression dumps into PNGs
+assets/
+  airline_logos/       real airline logos (<ICAO>.png)
 docs/
   architecture.md      how the firmware works
-  mascot.md            the mascot, sky, gestures, logbook, test commands
-  designs/             expression sheet, aircraft sprites, airline badges, screenshots
+  mascot.md            the UI: story of a plane, boarding pass, mascots, touch, sounds
+  designs/             expressions, plane mascots, logos, screens/ (simulator renders)
   wiring.md            pin map and wiring notes
   roadmap.md           what's next (mascot UI, case)
 CHANGELOG.md
@@ -69,6 +80,7 @@ CHANGELOG.md
 |---|---|
 | `reel/original-ui` | v0.6.1, the first text-only screen |
 | `reel/mascot-v1` | v0.7.0, the first mascot layout |
+| `reel/info-first` | v0.8.0, big info + full-screen flyover |
 
 `git checkout reel/original-ui`, build and upload as below, then `git checkout main` to come back.
 
@@ -86,6 +98,14 @@ Or with arduino-cli:
 ```
 arduino-cli compile --fqbn esp32:esp32:esp32:PartitionScheme=min_spiffs firmware/flight_tracker
 arduino-cli upload  --fqbn esp32:esp32:esp32:PartitionScheme=min_spiffs -p COM3 firmware/flight_tracker
+```
+
+## Simulator
+
+```
+powershell -File tools/sim/build.ps1                      # needs g++ (e.g. WinLibs) and Adafruit GFX
+build/sim.exe tools/sim/scenes/tour.txt build/sim_out
+python tools/sim/render.py build/sim_out build/sim_png    # PNGs and GIFs
 ```
 
 ## Data sources (all free, no key)
