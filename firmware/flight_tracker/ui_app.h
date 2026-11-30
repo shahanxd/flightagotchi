@@ -1,6 +1,6 @@
-// ui_app.h - everything on core 1: choosing the plane, the three screen modes
-// (idle / track / flyby), the mascot's moods, buttons, touch, serial commands
-// and the web screenshot.
+// ui_app.h - everything on core 1: choosing the plane, the choreography
+// (eyes jump into the plane, the boarding pass prints), the mascot's moods,
+// touch, buttons, serial commands and screenshots.
 #pragma once
 #include "ui_core.h"
 #include "planes_info.h"
@@ -8,6 +8,7 @@
 #include "logbook.h"
 #include "ui_sky.h"
 #include "ui_face.h"
+#include "ui_scene.h"
 
 // ================================================================
 // Display
@@ -32,13 +33,17 @@ void displayKeepAlive() {
 }
 
 // ================================================================
-// UI state
+// State
 // ================================================================
 enum Page { PAGE_MAIN, PAGE_LOG, PAGE_INFO, PAGE_CAL };
-enum Layout { LY_IDLE, LY_TRACK, LY_FLYBY };
+enum PanelMode { PM_IDLE, PM_PASS };
+enum EyesAt { AT_PANEL, AT_FLYING, AT_PLANE };
+enum Phase { PH_IDLE, PH_LIFT, PH_PRINT, PH_TRACK, PH_UNPRINT, PH_DROP };
+
 int page = PAGE_MAIN, shownPage = -1;
-int layout = LY_IDLE, shownLayout = -1;
 uint32_t pageSince = 0;
+int panelMode = PM_IDLE, eyesAt = AT_PANEL, phase = PH_IDLE;
+uint32_t phaseT0 = 0, revealT0 = 0, revealMs = 420;
 int  selIdx = -1;
 char selHex[8] = "";
 uint32_t selSince = 0, pinUntil = 0;
@@ -49,9 +54,13 @@ uint32_t toastUntil = 0;
 bool forceRedraw = true;
 uint32_t wakeUntil = 0;
 bool screenBlank = false;
-uint32_t wxCardUntil = 0;
+uint32_t wxPopUntil = 0;
 uint32_t lastPlaneSeen = 0;
 float uiFps = 0;
+char tagText[40] = "";
+bool tagHot = false;
+uint32_t flapSince = 0, popT0 = 0, hopT0 = 0;
+char planeHex[8] = "", flownHex[8] = "";
 
 struct Focus {
   bool on = false, demo = false;
@@ -63,18 +72,15 @@ struct Focus {
 } fo;
 
 struct CardText {
-  char flight[12], airline[26], type[8], kind[24], route[16], cities[40];
+  char flight[12], airline[26], type[8], kind[24];
+  char from[6], to[6], fromCity[20], toCity[20];
   char pre[4];
-  int routeKind;
+  int routeKind, kmToGo, etaMin;
+  float progress;                 // 0..1 along the route, -1 unknown
 } ct;
 
 struct Demo { bool on = false; uint32_t t0 = 0; int step = 0; int kind = K_NARROW; int airline = -1; bool cargo = false; } demo;
-const uint32_t DEMO_MS = 15000;
-
-// The big moment: when the plane is at its closest point it takes over the screen
-struct Flyby { bool on = false; uint32_t t0 = 0; } fly;
-const uint32_t FLY_MS = 7500;
-char flownHex[8] = "";
+const uint32_t DEMO_MS = 16000;
 
 struct SkyOverride { bool on = false; int minute = 720, code = 0, cloud = 10, aqi = 40; float temp = 25; } skyOv;
 
@@ -84,13 +90,14 @@ uint32_t gazeUntil = 0, nextSaccade = 0;
 int pokeCount = 0;
 uint32_t lastPoke = 0;
 
-// Touch calibration state (used by the touch-setup page)
 struct TouchCal { uint32_t magic; bool swap; float xa, xb, ya, yb; } tcal;
 const uint32_t TCAL_MAGIC = 0x54434131;
 int calStep = 0;
 int16_t calRaw[3][2];
 const int CAL_PT[3][2] = { { 30, 30 }, { 290, 30 }, { 30, 210 } };
 bool touchCalibrated() { return tcal.magic == TCAL_MAGIC; }
+
+#include "ui_screens.h"
 
 // ================================================================
 // Small helpers
@@ -148,6 +155,17 @@ void selectPlane(int idx, uint32_t now) {
   }
 }
 
+void celebrateNewAirline(int al, uint32_t now) {
+  char m[44];
+  snprintf(m, sizeof m, "New airline: %s!", AIRLINES[al].name);
+  toast(m, now);
+  faceEvent(M_NEW, 3200, now);
+  play(S_NEW);
+  uint16_t cols[] = { AIRLINES[al].color, AIRLINES[al].accent, C_WHITE, C_YELLOW };
+  float x = panelMode == PM_PASS ? 30 : 160, y = panelMode == PM_PASS ? PANEL_Y + 28 : PANEL_Y + 30;
+  burst(x, y, 18, P_CONFETTI, cols, 4, 140, 1100);
+}
+
 void choosePlane(uint32_t now) {
   int best = -1;
   float bestScore = 1e9;
@@ -158,13 +176,7 @@ void choosePlane(uint32_t now) {
     if (g.dist <= cfg.nearbyKm) {
       lastPlaneSeen = now;
       int kind = classify(p), al = airlineIndex(p);
-      if (logPlane(p, kind, isCargo(p, al), al, g.dist)) {
-        char m[44];
-        snprintf(m, sizeof m, "New airline: %s!", AIRLINES[al].name);
-        toast(m, now);
-        faceEvent(M_NEW, 3200, now);
-        play(S_NEW);
-      }
+      if (logPlane(p, kind, isCargo(p, al), al, g.dist)) celebrateNewAirline(al, now);
     }
     float c = closeness(g);
     if (c > cfg.nearbyKm) continue;
@@ -179,13 +191,14 @@ void choosePlane(uint32_t now) {
     bool stillRelevant = g.age <= STALE_S && c <= cfg.nearbyKm + 1.0;
     float curScore = c + 0.05 * g.dist;
     bool clearlyBetter = best >= 0 && best != cur && bestScore < curScore - 1.0 && now - selSince > 8000;
-    if (fly.on || pinned || (stillRelevant && !clearlyBetter)) { selIdx = cur; return; }
+    bool busy = popT0 && now - popT0 < 4000;
+    if (busy || pinned || (stillRelevant && !clearlyBetter)) { selIdx = cur; return; }
   }
   selectPlane(best, now);
 }
 
 void nextPlane(uint32_t now) {
-  if (demo.on) { demo.on = false; fly.on = false; toast("Demo stopped", now); return; }
+  if (demo.on) { demo.on = false; toast("Demo stopped", now); return; }
   int idx[MAXP];
   float sc[MAXP];
   int n = 0;
@@ -204,7 +217,6 @@ void nextPlane(uint32_t now) {
   for (int k = 0; k < n; k++) if (idx[k] == selIdx) pos = k;
   selectPlane(idx[(pos + 1) % n], now);
   pinUntil = now + 30000;
-  fly.on = false;
   char m[32];
   snprintf(m, sizeof m, "Plane %d of %d", (pos + 1) % n + 1, n);
   toast(m, now);
@@ -231,7 +243,6 @@ void startDemo(int kind, int airline, bool cargo, uint32_t now) {
   demo.airline = airline;
   demo.cargo = cargo;
   flownHex[0] = 0;
-  fly.on = false;
   page = PAGE_MAIN;
 }
 
@@ -250,7 +261,7 @@ void demoPlane(uint32_t now) {
   static const int GS[KIND_N] = { 300, 105, 250, 420, 330, 480, 500, 490, 120, 520, 380 };
   Plane &p = fo.p;
   memset(&p, 0, sizeof p);
-  strcpy(p.hex, "demo");
+  snprintf(p.hex, sizeof p.hex, "demo%d", demo.step % 10);
   if (demo.airline >= 0 && strcmp(AIRLINES[demo.airline].icao, "MIL"))
     snprintf(p.callsign, sizeof p.callsign, "%s%d", AIRLINES[demo.airline].icao, 2026 + demo.step);
   else strcpy(p.callsign, demo.kind == K_FIGHTER || demo.kind == K_MILTRANS ? "IFC204" : "VTDMO");
@@ -259,14 +270,15 @@ void demoPlane(uint32_t now) {
   strcpy(p.reg, "demo");
   p.alt = ALT[demo.kind];
   p.gs = GS[demo.kind];
-  p.track = 90;
+  p.track = demo.step % 2 ? 90 : 270;
+  p.vrate = demo.kind == K_NARROW ? -900 : 0;
   p.mil = demo.kind == K_FIGHTER || demo.kind == K_MILTRANS;
   float R = max(cfg.nearbyKm, 3.0f);
   float t = (now - demo.t0) / (float)DEMO_MS;
   fo.s = -R + 2 * R * t;
   fo.cross = 0.5f;
   fo.g.dist = sqrtf(fo.s * fo.s + fo.cross * fo.cross);
-  fo.g.bearing = fo.s < 0 ? 270 : 90;
+  fo.g.bearing = (fo.s < 0) == (p.track < 180) ? 270 : 90;
   fo.g.elev = degrees(atan2f(p.alt * 0.0003048f, max(fo.g.dist, 0.05f)));
   fo.g.tcpa = fo.s < 0 ? -fo.s / (p.gs * 1.852f / 3600) : 0;
   fo.g.dcpa = fo.cross;
@@ -276,13 +288,14 @@ void demoPlane(uint32_t now) {
   fo.kind = demo.kind;
   fo.airline = demo.airline;
   fo.cargo = demo.cargo;
-  if (now - demo.t0 > DEMO_MS) demo.on = false;
+  if (now - demo.t0 > DEMO_MS) { demo.on = false; fo.on = selIdx >= 0; }
 }
 
 // Fills fo from the selected plane (or the demo) and works out the card text.
 void buildFocus(uint32_t now) {
   if (demo.on) demoPlane(now);
-  else if (selIdx >= 0) {
+  if (!demo.on) {
+    if (selIdx < 0) { fo.on = false; return; }
     fo.on = true;
     fo.demo = false;
     fo.p = view.p[selIdx];
@@ -291,9 +304,6 @@ void buildFocus(uint32_t now) {
     fo.kind = classify(fo.p);
     fo.airline = airlineIndex(fo.p);
     fo.cargo = isCargo(fo.p, fo.airline);
-  } else {
-    fo.on = false;
-    return;
   }
   const Plane &p = fo.p;
   callsignPrefix(p.callsign, ct.pre);
@@ -305,38 +315,57 @@ void buildFocus(uint32_t now) {
 
   if (fo.airline >= 0) strlcpy(ct.airline, AIRLINES[fo.airline].name, sizeof ct.airline);
   else if (haveRoute && selRoute.airline[0]) strlcpy(ct.airline, selRoute.airline, sizeof ct.airline);
-  else if (!fo.demo && !selRouteLoaded && p.callsign[0]) strcpy(ct.airline, "looking up...");
-  else strlcpy(ct.airline, p.desc[0] ? p.desc : "unknown operator", sizeof ct.airline);
+  else if (!fo.demo && !selRouteLoaded && p.callsign[0]) strcpy(ct.airline, "looking up");
+  else strlcpy(ct.airline, p.desc[0] ? p.desc : "unknown", sizeof ct.airline);
 
-  strlcpy(ct.type, p.type[0] ? p.type : "?", sizeof ct.type);
+  strlcpy(ct.type, p.type[0] ? p.type : "", sizeof ct.type);
   snprintf(ct.kind, sizeof ct.kind, "%s%s", fo.cargo ? "cargo " : "", KIND_NAME[fo.kind]);
 
   ct.routeKind = 0;
-  ct.route[0] = ct.cities[0] = 0;
+  ct.from[0] = ct.to[0] = ct.fromCity[0] = ct.toCity[0] = 0;
+  ct.kmToGo = ct.etaMin = -1;
+  ct.progress = -1;
   if (fo.demo) {
-    strcpy(ct.route, "DEL > BOM");
-    strcpy(ct.cities, "Delhi to Mumbai (demo)");
+    strcpy(ct.from, "DEL"); strcpy(ct.to, "BOM");
+    strcpy(ct.fromCity, "Delhi"); strcpy(ct.toCity, "Mumbai");
     ct.routeKind = 1;
-  } else if (haveRoute) {
-    RouteView rv = decideRoute(selRoute, p);
-    ct.routeKind = rv.kind;
-    const Apt *A = rv.a >= 0 ? &selRoute.apt[rv.a] : nullptr;
-    const Apt *B = rv.b >= 0 ? &selRoute.apt[rv.b] : nullptr;
-    if (rv.kind == 1) {
-      snprintf(ct.route, sizeof ct.route, "%s > %s", A->code, B->code);
-      snprintf(ct.cities, sizeof ct.cities, "%.16s to %.16s", A->city, B->city);
-    } else if (rv.kind == 2) {
-      snprintf(ct.route, sizeof ct.route, "? > %s", A->code);
-      snprintf(ct.cities, sizeof ct.cities, "landing at %.20s", A->city);
-    } else if (rv.kind == 3) {
-      snprintf(ct.route, sizeof ct.route, "%s > ?", A->code);
-      snprintf(ct.cities, sizeof ct.cities, "just left %.20s", A->city);
-    }
+    ct.progress = 0.12f + 0.25f * (now - demo.t0) / DEMO_MS;
+    ct.kmToGo = 1080;
+    ct.etaMin = (int)(1080 / (p.gs * 1.852f) * 60);
+    return;
+  }
+  if (!haveRoute) return;
+  RouteView rv = decideRoute(selRoute, p);
+  ct.routeKind = rv.kind;
+  const Apt *A = rv.a >= 0 ? &selRoute.apt[rv.a] : nullptr;
+  const Apt *Bp = rv.b >= 0 ? &selRoute.apt[rv.b] : nullptr;
+  if (rv.kind == 1) {
+    strlcpy(ct.from, A->code, sizeof ct.from); strlcpy(ct.to, Bp->code, sizeof ct.to);
+    strlcpy(ct.fromCity, A->city, sizeof ct.fromCity); strlcpy(ct.toCity, Bp->city, sizeof ct.toCity);
+    float dA = distanceKm(p.lat, p.lon, A->lat, A->lon), dB = distanceKm(p.lat, p.lon, Bp->lat, Bp->lon);
+    ct.progress = dA / max(1.0f, dA + dB);
+    ct.kmToGo = (int)dB;
+    float kmh = p.gs * 1.852f;
+    if (dB > 250) kmh = max(kmh, 780.0f);          // still climbing: assume a normal cruise speed
+    if (p.gs > 80) ct.etaMin = (int)(dB / kmh * 60) + (dB > 60 ? 12 : 3);   // + descent and approach
+  } else if (rv.kind == 2) {
+    strlcpy(ct.to, A->code, sizeof ct.to); strlcpy(ct.toCity, A->city, sizeof ct.toCity);
+  } else if (rv.kind == 3) {
+    strlcpy(ct.from, A->code, sizeof ct.from); strlcpy(ct.fromCity, A->city, sizeof ct.fromCity);
   }
 }
 
+void updateTag() {
+  tagHot = false;
+  if (!fo.on) { tagText[0] = 0; return; }
+  if (fo.g.dist <= cfg.overheadKm || fabsf(fo.s) < 0.7f) { strcpy(tagText, "OVERHEAD! LOOK UP"); tagHot = true; }
+  else if (fo.s < 0 && fo.g.tcpa > 0)
+    snprintf(tagText, sizeof tagText, "CLOSEST %.1f KM IN %d:%02d", fo.g.dcpa, (int)fo.g.tcpa / 60, (int)fo.g.tcpa % 60);
+  else snprintf(tagText, sizeof tagText, "%.1f KM %s, LEAVING", fo.g.dist, compass(fo.g.bearing));
+}
+
 // ================================================================
-// Mascot director: mood and where the eyes look
+// Mood director
 // ================================================================
 int trackingMood() {
   if (fo.kind == K_FIGHTER) return M_DETERMINED;
@@ -371,7 +400,7 @@ bool sleepHours() { return inHours(localHour(), cfg.dimFrom, cfg.dimTo); }
 
 int decideMood(uint32_t now) {
   if (evUntil > now) return evMood;
-  if (fo.on) return trackingMood();
+  if (eyesAt != AT_PANEL && fo.on) return trackingMood();
   if (view.netState == NET_OFFLINE || (view.netState == NET_CONNECTING && now > 90000)) return M_OFFLINE;
   if (sleepHours()) return now - lastPlaneSeen > 120000 ? M_ASLEEP : M_SLEEPY;
   if (sky.rain) return M_WET;
@@ -382,60 +411,29 @@ int decideMood(uint32_t now) {
   return M_IDLE;
 }
 
-void buildCaption();   // ui_screens.h
-
-void startFlyby(uint32_t now, bool withSound) {
-  fly.on = true;
-  fly.t0 = now;
-  strlcpy(flownHex, fo.p.hex, sizeof flownHex);
-  buildCaption();
-  faceEvent(reactionMood(), FLY_MS, now);
-  if (withSound) play(soundFor(fo.kind, fo.cargo));
-}
-
 void directFace(uint32_t now) {
   static bool wasSleep = false;
   bool sl = sleepHours();
   if (wasSleep && !sl) faceEvent(M_YAWN, 2600, now);
   wasSleep = sl;
-
-  // the big moment: the plane reaches its closest point
-  if (fo.on && !fly.on && strcmp(flownHex, fo.p.hex) != 0 && fo.s > -0.5f && fo.s < 1.5f &&
-      fo.cross <= cfg.nearbyKm) {
-    startFlyby(now, fo.demo || fo.cross <= cfg.overheadKm);
-  }
-  if (fly.on && (now - fly.t0 > FLY_MS || !fo.on)) fly.on = false;
-
   fc.mood = decideMood(now);
   fc.dim = sky.night;
   if (gazeUntil > now) return;
-
-  if (layout == LY_FLYBY && sp.on) {                       // big plane overhead: look up at it
-    const SpriteDef &s = SPRITES[sp.spr];
-    fc.tgx = clampf((sp.x + s.w * sp.sc / 2 - SCR_W / 2) / 150.0f, -1, 1);
-    fc.tgy = -1;
-    return;
-  }
-  if (layout == LY_TRACK) {                                // eyes top right, plane in the strip below
-    if (sp.on) {
-      const SpriteDef &s = SPRITES[sp.spr];
-      fc.tgx = clampf((sp.x + s.w / 2 - 275) / 140.0f, -1, 1);
-      fc.tgy = 1;
-    } else {
-      fc.tgx = fo.s < 0 ? -flyDir() * 0.9f : flyDir() * 0.9f;
-      fc.tgy = 0.8f;
-    }
+  if (eyesAt == AT_PLANE || eyesAt == AT_FLYING) {
+    bool over = popT0 && now - popT0 < 2500;
+    fc.tgx = over ? 0 : 0.35f;                      // look where it's going; at the top, look down at you
+    fc.tgy = over ? 0.8f : 0;
     return;
   }
   if (fc.mood == M_ASLEEP || fc.mood == M_SLEEPY) { fc.tgx = 0; fc.tgy = 0.25f; return; }
   if (now > nextSaccade) {
     uint32_t r = esp_random();
     int what = r % 10;
-    if (what < 2 && (sky.sunUp || sky.moonUp)) {           // glance at the sun / moon
+    if (what < 2) { fc.tgx = -0.8f; fc.tgy = -1; }   // glance up at the clock
+    else if (what < 3 && (sky.sunUp || sky.moonUp)) {
       fc.tgx = clampf(((sky.sunUp ? sky.sunX : sky.moonX) - SCR_W / 2) / 150.0f, -1, 1);
       fc.tgy = -1;
-    } else if (what < 3) { fc.tgx = 0.3f; fc.tgy = 0.9f; } // peek at the clock
-    else {
+    } else {
       fc.tgx = ((int)(r >> 8) % 160 - 80) / 100.0f;
       fc.tgy = ((int)(r >> 16) % 110 - 50) / 100.0f;
     }
@@ -453,10 +451,11 @@ void pokeFace(uint32_t now) {
   const Tone *t = m == M_GRUMPY ? S_GRUMPY : (m == M_DIZZY || m == M_SHOCK) ? S_POKE3
                 : (m == M_LAUGH || m == M_HAPPY) ? S_POKE2 : S_POKE1;
   sfx(t);
+  if (m == M_LOVE) { uint16_t c[] = { C_RED, C_PINK }; burst(160, PANEL_Y + 20, 3, P_HEART, c, 2, 40, 900); }
 }
 
 // ================================================================
-// Sky: inputs and where the plane is drawn
+// Sky and plane placement
 // ================================================================
 void updateSkyInputs() {
   if (skyOv.on) {
@@ -473,54 +472,188 @@ void updateSkyInputs() {
   }
 }
 
-// TRACK: x = how far along its pass the plane is (middle = closest point).
-// FLYBY: the plane, twice the size, sweeps across the whole sky.
-void placeSkyPlane(uint32_t now) {
-  static char spHex[8] = "";
-  static int spSpr = -1;
-  static bool spNight = false;
-  if (!fo.on || layout == LY_IDLE) { sp.on = false; return; }
+// x = how far along its pass the plane is (middle = closest point), y = altitude
+void placePlane(uint32_t now) {
+  static bool palNight = false;
+  static int palKey = -1;
   if (!fo.demo) alongTrack(fo.p, now, fo.s, fo.cross);
   else demoPlane(now);
-  int dir = flyDir();
-  int spr = KIND_SPRITE[fo.kind];
-  const SpriteDef &s = SPRITES[spr];
-  if (strcmp(spHex, fo.p.hex) || spSpr != spr || spNight != sky.night) {
+  int chibi = KIND_CHIBI[fo.kind];
+  const ChibiDef &c = CHIBIS[chibi];
+  int key = chibi * 1000 + fo.airline + (fo.cargo ? 500 : 0);
+  if (key != palKey || palNight != sky.night || strcmp(planeHex, fo.p.hex)) {
     uint16_t tail = C_SOFT, acc = C_WHITE;
     if (fo.airline >= 0) { tail = AIRLINES[fo.airline].color; acc = AIRLINES[fo.airline].accent; }
     else if (ct.pre[0]) tail = prefixColour(ct.pre);
-    if (tail == C_WHITE) tail = acc;                       // white tails would vanish
-    setSkyPlane(spr, dir < 0, tail, acc, fo.cargo || fo.p.mil, fo.p.mil);
-    strlcpy(spHex, fo.p.hex, sizeof spHex);
-    spSpr = spr;
-    spNight = sky.night;
+    if (tail == C_WHITE) tail = acc;
+    setPlanePalette(plane, tail, acc, fo.cargo, fo.p.mil, sky.night);
+    palKey = key;
+    palNight = sky.night;
   }
-  sp.flip = dir < 0;
-  sp.t = now;
-  bool trail = fo.p.alt > 26000 && !sky.night && !sky.rain;
-  if (layout == LY_FLYBY) {
-    sp.sc = 2;
-    int W = s.w * 2;
-    sp.trailLen = trail ? 140 : 0;
-    float t = clampf((now - fly.t0) / (float)FLY_MS, 0, 1);
-    int travel = SCR_W + W + sp.trailLen;
-    sp.x = dir > 0 ? -W + (int)(t * travel) : SCR_W - (int)(t * travel);
-    float frac = clampf(fo.p.alt / 38000.0f, 0, 1);
-    sp.y = 40 + (int)((1 - frac) * 34);
-  } else {
-    sp.sc = 1;
-    sp.trailLen = trail ? 70 : 0;
-    float R = max(cfg.nearbyKm, 3.0f);
-    int cx = SCR_W / 2 + (int)(dir * fo.s / R * 170);
-    float frac = powf(clampf(fo.p.alt / 38000.0f, 0, 1), 0.6f);
-    sp.x = cx - s.w / 2;
-    sp.y = max(2, (sky.h - 16 - s.h) - (int)(frac * (sky.h - 20 - s.h)));
+  plane.chibi = chibi;
+  plane.dir = flyDir();
+  float R = max(cfg.nearbyKm, 3.0f);
+  plane.cx = SCR_W / 2 + plane.dir * 150 * tanhf(fo.s / (R * 0.55f));
+  float frac = powf(clampf(fo.p.alt / 38000.0f, 0, 1), 0.6f);
+  float low = SKY_Y + SKY_H - 15 - c.h / 2.0f, high = SKY_Y + 4 + c.h / 2.0f;
+  plane.cy = lerpf(low, high, frac) + sinf(now / 700.0f) * 1.5f;
+  plane.scale = 1;
+  if (popT0) {                                      // overhead: a big happy "pop"
+    float u = (now - popT0) / 1500.0f;
+    if (u >= 1) popT0 = 0;
+    else plane.scale = 1 + 0.26f * (u < 0.35f ? easeOutBack(u / 0.35f) : 1 - easeInOut((u - 0.35f) / 0.65f));
   }
-  sp.trailY = sp.y + s.h * sp.sc / 2;
-  sp.on = sp.x > -s.w * sp.sc - sp.trailLen && sp.x < SCR_W + sp.trailLen;
+  if (hopT0) {                                      // tapped: a little hop
+    float u = (now - hopT0) / 520.0f;
+    if (u >= 1) hopT0 = 0;
+    else plane.cy -= sinf(PI * u) * 12;
+  }
+  float halfH = c.h * plane.scale / 2;
+  plane.cy = clampf(plane.cy, SKY_Y + halfH + 1, PANEL_Y - halfH - 1);
+  plane.t = now;
+
+  trail.on = fo.p.alt > 26000 && !sky.night && !sky.rain;
+  trail.dir = plane.dir;
+  trail.len = 80;
+  trail.thick = 2;
+  trail.tailX = (int)(plane.dir > 0 ? planeX0(plane) + 6 : planeX0(plane) + c.w * plane.scale - 6);
+  trail.y = (int)(plane.cy - SKY_Y);
 }
 
-#include "ui_screens.h"
+Rect trailRect() {
+  if (!trail.on || !plane.on) return { 0, 0, 0, 0 };
+  int a = trail.tailX, b = trail.tailX - trail.dir * trail.len;
+  return { (int16_t)min(a, b), (int16_t)(trail.y + SKY_Y - 1), (int16_t)(max(a, b) + 1), (int16_t)(trail.y + SKY_Y + trail.thick + 2) };
+}
+
+void overheadMoment(uint32_t now, bool sound) {
+  popT0 = now;
+  strlcpy(flownHex, fo.p.hex, sizeof flownHex);
+  faceEvent(reactionMood(), 3600, now);
+  uint16_t tail = fo.airline >= 0 ? AIRLINES[fo.airline].color : C_SOFT;
+  uint16_t cols[] = { C_WHITE, C_YELLOW, tail, C_WHITE };
+  burst(plane.cx, plane.cy, 16, P_SPARK, cols, 4, 90, 900);
+  if (sound) play(soundFor(fo.kind, fo.cargo));
+}
+
+void tapPlane(uint32_t now) {
+  hopT0 = now;
+  static const int M[] = { M_LAUGH, M_LOVE, M_JOY, M_WINK };
+  int m = M[esp_random() % 4];
+  faceEvent(m, 1600, now);
+  uint16_t c[] = { C_RED, C_PINK, C_YELLOW, C_WHITE };
+  burst(plane.cx, plane.cy - 12, 4, m == M_LOVE ? P_HEART : P_NOTE, c, 4, 45, 1000);
+  sfx(S_HOP);
+}
+
+// ================================================================
+// Choreography: idle <-> plane
+// ================================================================
+void startFlight(const Dock &a, const Dock &b, uint32_t ms, bool bounce, uint32_t now) {
+  flight.on = true;
+  flight.t0 = now;
+  flight.ms = ms;
+  flight.a = a;
+  flight.b = b;
+  flight.bounce = bounce;
+  eyesAt = AT_FLYING;
+}
+
+void startReveal(int mode, uint32_t ms, uint32_t now) {
+  panelMode = mode;
+  revealT0 = now;
+  revealMs = ms;
+  revealY = PANEL_Y + 1;
+}
+
+void updatePhase(uint32_t now) {
+  switch (phase) {
+    case PH_IDLE:
+      if (fo.on) {                                  // a plane arrives: the eyes jump into it
+        plane.on = true;
+        placePlane(now);
+        strlcpy(planeHex, fo.p.hex, sizeof planeHex);
+        startFlight(PANEL_DOCK, planeDock(plane), 650, false, now);
+        markDirty(dockRect(PANEL_DOCK));
+        if (wxPopUntil) { wxPopUntil = 0; markDirty(POPUP_RECT); }   // the plane takes the stage
+        if (fo.demo) sfx(S_DOCK);
+        phase = PH_LIFT;
+        phaseT0 = now;
+      }
+      break;
+    case PH_LIFT:
+      flight.b = planeDock(plane);                  // follow the moving plane
+      if (now - phaseT0 >= flight.ms) {
+        eyesAt = AT_PLANE;
+        plane.eyes = true;
+        flight.on = false;
+        flapSince = now;
+        startReveal(PM_PASS, 420, now);
+        phase = PH_PRINT;
+        phaseT0 = now;
+      }
+      break;
+    case PH_PRINT:
+      if (!revealY) { phase = PH_TRACK; phaseT0 = now; }
+      break;
+    case PH_TRACK:
+      if (!fo.on) {                                 // it leaves: keep it flying away as a ghost
+        ghost = plane;
+        plane.on = false;
+        startReveal(PM_IDLE, 380, now);
+        phase = PH_UNPRINT;
+        phaseT0 = now;
+      } else if (strcmp(planeHex, fo.p.hex)) {       // a different plane: puff, reprint
+        uint16_t c[] = { C_WHITE, C_SOFT };
+        burst(plane.cx, plane.cy, 8, P_PUFF, c, 2, 50, 600);
+        strlcpy(planeHex, fo.p.hex, sizeof planeHex);
+        flapSince = now;
+        startReveal(PM_PASS, 300, now);
+        phase = PH_PRINT;
+      }
+      break;
+    case PH_UNPRINT:
+      if (!revealY) {
+        ghost.eyes = false;
+        startFlight(planeDock(ghost), PANEL_DOCK, 600, true, now);
+        if (fo.demo || demo.step) sfx(S_LAND);
+        phase = PH_DROP;
+        phaseT0 = now;
+      }
+      break;
+    case PH_DROP:
+      flight.a = ghost.on ? planeDock(ghost) : flight.a;
+      if (now - phaseT0 >= flight.ms) {
+        eyesAt = AT_PANEL;
+        flight.on = false;
+        faceEvent(M_HAPPY, 900, now);
+        markDirty(dockRect(PANEL_DOCK));
+        phase = PH_IDLE;
+      }
+      break;
+  }
+  if (revealY) {                                    // advance the "printing" reveal
+    int prev = revealY;
+    int y = PANEL_Y + (int)((now - revealT0) * PANEL_H / max<uint32_t>(1, revealMs));
+    if (y >= SCR_H) {
+      revealY = 0;
+      markDirty({ 0, (int16_t)(prev - 3), SCR_W, SCR_H });
+    } else {
+      revealY = y;
+      markDirty({ 0, (int16_t)(prev - 3), SCR_W, (int16_t)y });
+    }
+  }
+  if (ghost.on) {                                   // the leaving plane drifts off screen
+    ghost.cx += ghost.dir * 2.6f;
+    ghost.cy -= 0.25f;
+    ghost.t = now;
+    Rect r = planeRect(ghost);
+    if (r.x1 < 0 || r.x0 > SCR_W) ghost.on = false;
+  }
+  // the big moment: closest point
+  if (phase == PH_TRACK && fo.on && strcmp(flownHex, fo.p.hex) && fo.s > -0.5f && fo.s < 1.5f && fo.cross <= cfg.nearbyKm)
+    overheadMoment(now, fo.demo || fo.cross <= cfg.overheadKm);
+}
 
 // ================================================================
 // Touch (XPT2046) with calibration and gestures
@@ -636,43 +769,38 @@ void wakeScreen(uint32_t now) {
   faceEvent(M_YAWN, 1800, now);
 }
 
-// Which part of the main screen was touched
-enum Zone { Z_SKY, Z_EYES, Z_INFO };
-int zoneAt(int x, int y) {
-  if (layout == LY_TRACK) {
-    if (x >= FACE_TRACK.x - 6 && y < FACE_TRACK.y + FACE_TRACK.h + 6) return Z_EYES;
-    if (y >= TR_SKY_Y && y < TR_STATUS_Y) return Z_SKY;
-    return Z_INFO;
-  }
-  int faceY = layout == LY_FLYBY ? FLY_FACE_Y : IDLE_FACE_Y;
-  if (y < faceY) return Z_SKY;
-  if (y < faceY + FACE_H) return Z_EYES;
-  return Z_INFO;
+bool hitPlane(int x, int y) {
+  if (!plane.on) return false;
+  Rect r = planeRect(plane);
+  return x >= r.x0 - 8 && x < r.x1 + 8 && y >= r.y0 - 8 && y < r.y1 + 8;
+}
+bool hitPlate(int x, int y) {
+  Rect r = dockRect(PANEL_DOCK);
+  return panelMode == PM_IDLE && eyesAt == AT_PANEL && x >= r.x0 && x < r.x1 && y >= r.y0 && y < r.y1;
+}
+
+void toggleWeather(uint32_t now) {
+  wxPopUntil = wxPopUntil > now ? 0 : now + 6000;
+  markDirty(unite(POPUP_RECT, CLOCK_RECT));
+  lookAt(0, -1, 1500, now);
 }
 
 void onTap(int x, int y, uint32_t now) {
   if (page != PAGE_MAIN) { goPage(PAGE_MAIN, now); sfx(S_BACK); return; }
-  if (layout == LY_FLYBY && !demo.on) { fly.on = false; click(); return; }   // tap ends the big moment early
-  int z = zoneAt(x, y);
-  if (z == Z_EYES) { pokeFace(now); return; }
+  if (hitPlane(x, y)) { tapPlane(now); return; }
+  if (hitPlate(x, y)) { pokeFace(now); lookAt(clampf((x - 160) / 90.0f, -1, 1), 0.3f, 900, now); return; }
   click();
-  if (z == Z_SKY) {
-    if (layout == LY_TRACK) { startFlyby(now, false); return; }   // replay the big moment
-    wxCardUntil = wxCardUntil > now ? 0 : now + 8000;
-    lookAt(clampf((x - SCR_W / 2) / 150.0f, -1, 1), -1, 1500, now);
-    return;
-  }
-  if (wxCardUntil > now) wxCardUntil = 0;
-  else nextPlane(now);
+  if (y < PANEL_Y) { toggleWeather(now); return; }
+  if (wxPopUntil > now) { toggleWeather(now); return; }
+  nextPlane(now);
 }
 
 void onHold(int x, int y, uint32_t now) {
   click();
   if (page == PAGE_INFO) { startCalibration(now); return; }
   if (page != PAGE_MAIN) return;
-  int z = zoneAt(x, y);
-  if (z == Z_EYES) startNextDemo(now);
-  else if (z == Z_SKY) goPage(PAGE_INFO, now);
+  if (hitPlane(x, y) || hitPlate(x, y)) startNextDemo(now);
+  else if (y < PANEL_Y) goPage(PAGE_INFO, now);
   else goPage(PAGE_LOG, now);
 }
 
@@ -764,7 +892,7 @@ void handleButtons(uint32_t now) {
   if (a == 1) { click(); if (page != PAGE_MAIN) goPage(PAGE_MAIN, now); else nextPlane(now); }
   if (a == 2) {
     click();
-    if (page == PAGE_INFO) startCalibration(now);        // left hold on the info page: calibrate touch
+    if (page == PAGE_INFO) startCalibration(now);
     else enterStandby(!standby);
   }
   if (b == 1) {
@@ -788,89 +916,43 @@ void handleButtons(uint32_t now) {
 }
 
 // ================================================================
-// Rendering of the main screen in its three modes
+// The frame
 // ================================================================
-void setSkyGeom(int y0, int h) {
-  if (sky.y0 == y0 && sky.h == h) return;
-  sky.y0 = y0;
-  sky.h = h;
-  sky.cloudKey = -1;
-}
-
-const FaceView &faceView() { return layout == LY_TRACK ? FACE_TRACK : layout == LY_FLYBY ? FACE_FLY : FACE_IDLE; }
-
-// Everything currently on the main screen, to any sink (TFT or screenshot)
-void renderMain(Sink &s) {
-  renderSkyRect(s, 0, 0, SCR_W, sky.h);
-  if (layout == LY_TRACK) {
-    renderBands(s, TR_HEAD_Y, TR_HEAD_H, drawTrackHeader);
-    renderBands(s, TR_STATS_Y, TR_STATS_H, drawTrackStats);
-    renderBands(s, TR_STATUS_Y, TR_STATUS_H, drawTrackStatus);
-  } else if (layout == LY_IDLE) {
-    renderBands(s, IDLE_CARD_Y, SCR_H - IDLE_CARD_Y, drawIdleBottom);
-  }
-  facePush(s, true, faceView());
+void flushDirty(Sink &s) {
+  for (int i = 0; i < nDirty; i++) renderScene(s, dirtyList[i]);
+  nDirty = 0;
 }
 
 void renderScreen(Sink &s) {
   renderBands(s, 0, MENU_H, drawMenuBar, C_BAR);
   if (view.netState == NET_PORTAL) { renderBands(s, PAGE_Y, PAGE_H, drawPortalPage); return; }
   if (page == PAGE_MAIN) {
-    int b0 = fc.bx0, b1 = fc.by0, b2 = fc.bx1, b3 = fc.by1;
-    renderMain(s);
-    fc.bx0 = b0; fc.by0 = b1; fc.bx1 = b2; fc.by1 = b3;
-  } else {
-    renderBands(s, PAGE_Y, PAGE_H, pageDrawFn());
-  }
+    int keep = revealY;
+    revealY = 0;
+    renderScene(s, MAIN_AREA);
+    revealY = keep;
+  } else renderBands(s, PAGE_Y, PAGE_H, pageDrawFn());
 }
 
 void uiFrame(uint32_t now, bool fresh) {
-  static uint32_t lastTick = 0, lastInfo = 0, lastMenu = 0, lastSkyFull = 0, lastPage = 0, nextFlash = 0;
+  static uint32_t lastTick = 0, lastLive = 0, lastMenu = 0, lastStrip = 0, lastPage = 0, lastFrameT = 0, nextFlash = 0;
   static uint32_t fpsT0 = 0, fpsN = 0;
-  static char headKey[64] = "";
-  static bool menuToast = false;
+  static int strip = 0;
+  static bool menuToast = false, clockShown = true;
+  static Rect prevPlane = { 0, 0, 0, 0 }, prevGhost = { 0, 0, 0, 0 }, prevEyes = { 0, 0, 0, 0 };
+  float dt = lastFrameT ? min(0.1f, (now - lastFrameT) / 1000.0f) : 0.03f;
+  lastFrameT = now;
   if (++fpsN >= 60) { uiFps = fpsN * 1000.0f / max<uint32_t>(1, now - fpsT0); fpsT0 = now; fpsN = 0; }
 
-  if (page == PAGE_MAIN && (fresh || now - lastTick >= 250 || forceRedraw)) {
-    lastTick = now;
-    choosePlane(now);
-    if (selIdx >= 0 && !selRouteLoaded) {
-      xSemaphoreTake(lock, portMAX_DELAY);
-      selRouteLoaded = cachedRoute(view.p[selIdx].callsign, selRoute);
-      xSemaphoreGive(lock);
-      if (!view.p[selIdx].callsign[0]) { selRouteLoaded = true; memset(&selRoute, 0, sizeof selRoute); }
-    }
-    bool wasOn = fo.on;
-    char wasHex[8];
-    strlcpy(wasHex, fo.p.hex, sizeof wasHex);
-    int wasRoute = ct.routeKind;
-    buildFocus(now);
-    if (fo.on && (!wasOn || strcmp(wasHex, fo.p.hex)) && !fo.demo && evUntil < now) faceEvent(M_ALERT, 1300, now);
-    if (fo.on && !fo.demo && selRouteLoaded && (ct.routeKind != wasRoute || strcmp(wasHex, fo.p.hex))) {
-      Serial.printf("Route %s: claimed", fo.p.callsign);
-      for (int i = 0; i < selRoute.nLeg; i++) Serial.printf(" %s-%s", selRoute.apt[selRoute.legA[i]].code, selRoute.apt[selRoute.legB[i]].code);
-      Serial.printf(" | alt %d vr %d trk %.0f -> %s\n", fo.p.alt, fo.p.vrate, fo.p.track, ct.route[0] ? ct.route : "unknown");
-    }
-  }
-  if (page == PAGE_MAIN) directFace(now);
-
-  // pick the screen mode
-  layout = fly.on ? LY_FLYBY : fo.on ? LY_TRACK : LY_IDLE;
-  bool full = forceRedraw || page != shownPage || (page == PAGE_MAIN && layout != shownLayout);
-  if (full && page == PAGE_MAIN) {
-    if (layout == LY_TRACK) setSkyGeom(TR_SKY_Y, TR_SKY_H);
-    else if (layout == LY_FLYBY) setSkyGeom(FLY_SKY_Y, FLY_SKY_H);
-    else setSkyGeom(IDLE_SKY_Y, IDLE_SKY_H);
-    sky.caption = layout == LY_FLYBY;
-    headKey[0] = 0;
-  }
+  bool full = forceRedraw || page != shownPage;
+  forceRedraw = false;
 
   // ---- menu bar ----
   bool toastNow = toastUntil > now;
   if (full || now - lastMenu > 1000 || toastNow != menuToast) {
     lastMenu = now;
     menuToast = toastNow;
-    renderBands(tftSink, 0, MENU_H, drawMenuBar, toastNow ? C_AMBER : C_BAR);
+    renderBands(tftSink, 0, MENU_H, drawMenuBar, C_BAR);
   }
 
   if (page != PAGE_MAIN) {
@@ -880,84 +962,95 @@ void uiFrame(uint32_t now, bool fresh) {
       renderBands(tftSink, PAGE_Y, PAGE_H, pageDrawFn());
     }
     shownPage = page;
-    forceRedraw = false;
     if (page == PAGE_INFO && now - pageSince > 30000) goPage(PAGE_MAIN, now);
     if (page == PAGE_LOG && now - pageSince > 60000) goPage(PAGE_MAIN, now);
     return;
   }
 
-  // ---- sky ----
-  updateSkyInputs();
-  static bool spWas = false;
-  static int px0, py0, px1, py1;
-  int prevX0 = px0, prevY0 = py0, prevX1 = px1, prevY1 = py1;
-  bool prevOn = spWas && !full;
-  placeSkyPlane(now);
-  if (sp.on) {
-    const SpriteDef &s = SPRITES[sp.spr];
-    px0 = sp.x - (sp.flip ? 0 : sp.trailLen) - 2;
-    px1 = sp.x + s.w * sp.sc + (sp.flip ? sp.trailLen : 0) + 2;
-    py0 = sp.y - 1;
-    py1 = sp.y + s.h * sp.sc + 2;
+  // ---- data: which plane ----
+  if (fresh || now - lastTick >= 250 || full) {
+    lastTick = now;
+    choosePlane(now);
+    if (selIdx >= 0 && !selRouteLoaded) {
+      xSemaphoreTake(lock, portMAX_DELAY);
+      selRouteLoaded = cachedRoute(view.p[selIdx].callsign, selRoute);
+      xSemaphoreGive(lock);
+      if (!view.p[selIdx].callsign[0]) { selRouteLoaded = true; memset(&selRoute, 0, sizeof selRoute); }
+    }
+    char wasKey[40];
+    snprintf(wasKey, sizeof wasKey, "%s%s%s", ct.flight, ct.from, ct.to);
+    buildFocus(now);
+    updateTag();
+    char key[40];
+    snprintf(key, sizeof key, "%s%s%s", ct.flight, ct.from, ct.to);
+    if (panelMode == PM_PASS && strcmp(key, wasKey) && phase == PH_TRACK) { flapSince = now; markDirty({ 0, (int16_t)PANEL_Y, SCR_W, SCR_H }); }
   }
-  spWas = sp.on;
+
+  // ---- choreography and motion ----
+  updatePhase(now);
+  updateSkyInputs();
+  if (plane.on) placePlane(now);
+  if (eyesAt == AT_PLANE) plane.eyes = true;
+  directFace(now);
+  fc.spacing = eyesAt == AT_PANEL ? 1.0f : eyesAt == AT_PLANE ? PLANE_SPACING : flightNow(now).spacing;
+  faceUpdate(now);
+  faceRender(now);
+  Rect pr = partsPrev;
+  updateParticles(dt);
+  partsPrev = particlesRect();
+  markDirty(unite(pr, partsPrev));
+
   if (sky.rain == 3 && now > nextFlash) {                  // thunderstorm: lightning now and then
     if (nextFlash) { sky.flash = true; if (!fo.on) faceEvent(M_SHOCK, 1200, now); }
     nextFlash = now + 5000 + esp_random() % 9000;
   }
-  // full sky redraws move clouds and twinkle stars; during the flyover only the plane moves
-  uint32_t skyEvery = (sky.rain || sky.snow) ? 110 : layout == LY_FLYBY ? 600000 : 1000;
-  if (full || sky.flash || now - lastSkyFull >= skyEvery) {
-    lastSkyFull = now;
+
+  // ---- what changed ----
+  if (full) {
     sky.animT = now;
     computeSky();
-    renderSkyRect(tftSink, 0, 0, SCR_W, sky.h);
-    sky.flash = false;
-  } else if (sp.on || prevOn) {
-    int x0 = sp.on ? px0 : prevX0, y0 = sp.on ? py0 : prevY0, x1 = sp.on ? px1 : prevX1, y1 = sp.on ? py1 : prevY1;
-    if (prevOn) { x0 = min(x0, prevX0); y0 = min(y0, prevY0); x1 = max(x1, prevX1); y1 = max(y1, prevY1); }
-    renderSkyRect(tftSink, x0, y0, x1 - x0, y1 - y0);
+    markDirty(MAIN_AREA);
+  }
+  Rect cur = unite(unite(planeRect(plane), tagRect()), trailRect());
+  markDirty(unite(cur, prevPlane));
+  prevPlane = cur;
+  cur = planeRect(ghost);
+  markDirty(unite(cur, prevGhost));
+  prevGhost = cur;
+  if (eyesAt == AT_PANEL) cur = eyesRect({ PANEL_DOCK.cx, PANEL_DOCK.cy, 1.0f });
+  else if (eyesAt == AT_FLYING) cur = dockRect(flightNow(now));
+  else cur = { 0, 0, 0, 0 };
+  markDirty(unite(cur, prevEyes));
+  prevEyes = cur;
+  bool cv = clockVisible();
+  if (cv != clockShown) { clockShown = cv; markDirty(CLOCK_RECT); }
+  if (wxPopUntil && wxPopUntil <= now) { wxPopUntil = 0; markDirty(unite(POPUP_RECT, CLOCK_RECT)); }
+
+  // the sky refreshes in 4 strips (clouds drift, stars twinkle) - every frame in rain
+  uint32_t stripEvery = (sky.rain || sky.snow || sky.flash) ? 0 : 250;
+  if (now - lastStrip >= stripEvery) {
+    lastStrip = now;
+    if (strip == 0) { sky.animT = now; computeSky(); }
+    markDirty(mkRect(0, SKY_Y + strip * (SKY_H / 4), SCR_W, SKY_H / 4));
+    strip = (strip + 1) % 4;
+    if (strip == 0) sky.flash = false;
   }
 
-  // ---- info ----
-  if (layout == LY_TRACK) {
-    char key[64];
-    snprintf(key, sizeof key, "%s|%s|%s|%s|%s|%s", fo.p.hex, ct.flight, ct.airline, ct.route, ct.cities, ct.type);
-    bool headNew = strcmp(key, headKey) != 0;
-    if (headNew) {
-      strcpy(headKey, key);
-      renderBands(tftSink, TR_HEAD_Y, TR_HEAD_H, drawTrackHeader);
-      fc.needFull = true;
-    }
-    if (full || headNew || now - lastInfo > 1000) {
-      lastInfo = now;
-      renderBands(tftSink, TR_STATS_Y, TR_STATS_H, drawTrackStats);
-      renderBands(tftSink, TR_STATUS_Y, TR_STATUS_H, drawTrackStatus);
-    }
-  } else if (layout == LY_IDLE) {
-    static bool wxShown = false;
-    bool wxNow = wxCardUntil > now;
-    if (full || wxNow != wxShown || now - lastInfo > 1000) {
-      lastInfo = now;
-      wxShown = wxNow;
-      renderBands(tftSink, IDLE_CARD_Y, SCR_H - IDLE_CARD_Y, drawIdleBottom);
-    }
+  // live numbers on the pass / idle line
+  if (panelMode == PM_PASS && now - flapSince < 900) { markDirty(PASS_CODES); markDirty(PASS_STUB); }
+  if (now - lastLive > 1000) {
+    lastLive = now;
+    if (panelMode == PM_PASS && phase == PH_TRACK) { markDirty(PASS_LIVE_L); markDirty(PASS_STUB); }
+    else if (panelMode == PM_IDLE) markDirty(mkRect(0, PANEL_Y + 94, SCR_W, 14));
   }
 
-  // ---- face ----
-  faceUpdate(now);
-  faceRender(now);
-  facePush(tftSink, full, faceView());
-
+  flushDirty(tftSink);
   shownPage = page;
-  shownLayout = layout;
-  forceRedraw = false;
 }
 
 // ================================================================
 // Screenshots (serial "shot" command and http://skywatch.local/screen.bmp)
 // ================================================================
-// Renders the screen strip by strip; out(y, row, ctx) gets each full 320-pixel row.
 typedef void (*RowOut)(int y, const uint16_t *px, void *ctx);
 bool captureScreen(RowOut out, void *ctx) {
   CaptureSink cap;
@@ -983,8 +1076,9 @@ void serialScreenshot() {
 // All expressions, one after another (for the design sheet)
 void serialFaceSheet() {
   int keep = fc.mood;
-  float gx = fc.gx, gy = fc.gy;
+  float gx = fc.gx, gy = fc.gy, spc = fc.spacing;
   fc.gx = fc.gy = 0;
+  fc.spacing = 1;
   const int stride = (SCR_W + 7) / 8;
   static const char *H = "0123456789ABCDEF";
   for (int m = 0; m < MOOD_N; m++) {
@@ -999,9 +1093,8 @@ void serialFaceSheet() {
     }
     Serial.println();
   }
-  fc.gx = gx; fc.gy = gy;
+  fc.gx = gx; fc.gy = gy; fc.spacing = spc;
   faceSnap(keep);
-  fc.needFull = true;
 }
 
 void handleScreenBmp() {
@@ -1062,7 +1155,8 @@ void runCommand(char *cmd, uint32_t now) {
     } else startNextDemo(now);
     goPage(PAGE_MAIN, now);
   }
-  else if (!strcmp(cmd, "fly")) { if (fo.on) startFlyby(now, true); }
+  else if (!strcmp(cmd, "pop")) { if (plane.on) overheadMoment(now, true); }
+  else if (!strcmp(cmd, "hop")) { if (plane.on) tapPlane(now); }
   else if (!strcmp(cmd, "sky")) {
     if (arg && !strcmp(arg, "off")) skyOv.on = false;
     else if (arg) {
@@ -1083,18 +1177,19 @@ void runCommand(char *cmd, uint32_t now) {
     else if (!strcmp(arg, "cal")) startCalibration(now);
     else goPage(PAGE_MAIN, now);
   }
-  else if (!strcmp(cmd, "wx")) { wxCardUntil = now + 30000; }
+  else if (!strcmp(cmd, "wx")) { wxPopUntil = now + 30000; markDirty(unite(POPUP_RECT, CLOCK_RECT)); }
   else if (!strcmp(cmd, "sound") && arg) {
     static const struct { const char *n; const Tone *t; } S[] = {
       { "click", S_CLICK }, { "hello", S_HELLO }, { "yawn", S_YAWN }, { "ok", S_OK }, { "err", S_ERR },
       { "poke1", S_POKE1 }, { "poke2", S_POKE2 }, { "poke3", S_POKE3 }, { "grumpy", S_GRUMPY }, { "new", S_NEW },
+      { "hop", S_HOP }, { "dock", S_DOCK }, { "land", S_LAND },
       { "narrow", S_NARROW }, { "wide", S_WIDE }, { "jumbo", S_JUMBO }, { "prop", S_PROP }, { "light", S_LIGHT },
       { "bizjet", S_BIZJET }, { "heli", S_HELI }, { "fighter", S_FIGHTER }, { "mil", S_MIL }, { "cargo", S_CARGO } };
     for (auto &e : S) if (!strcmp(e.n, arg)) sndRaw(e.t);
   }
-  else if (!strcmp(cmd, "stat")) Serial.printf("@STAT fps %.1f heap %u min %u largest %u\n", uiFps, ESP.getFreeHeap(), ESP.getMinFreeHeap(), ESP.getMaxAllocHeap());
+  else if (!strcmp(cmd, "stat")) Serial.printf("@STAT fps %.1f heap %u min %u largest %u phase %d\n", uiFps, ESP.getFreeHeap(), ESP.getMinFreeHeap(), ESP.getMaxAllocHeap(), phase);
   else if (!strcmp(cmd, "noportal")) { portalSuppressed = true; portalCancel = true; Serial.println("WiFi setup portal off until restart"); }
-  else Serial.println("commands: shot | sheet | mood <name> | demo [kind icao cargo] | fly | sky hh:mm code cloud aqi temp | sky off | sound <name> | tap x y | hold x y | swipe l|r | page main|log|info|cal | wx | stat | noportal");
+  else Serial.println("commands: shot | sheet | mood <name> | demo [kind icao cargo] | pop | hop | sky hh:mm code cloud aqi temp | sky off | sound <name> | tap x y | hold x y | swipe l|r | page main|log|info|cal | wx | stat | noportal");
 }
 
 void handleSerial(uint32_t now) {

@@ -84,6 +84,7 @@ struct FaceRT {
   uint32_t nextBlink = 2000;
   int mood = M_IDLE;
   bool dim = false;                 // softer colours at night
+  float spacing = 1;                // 1 = on the panel, smaller = inside a plane's visor
   int bx0 = 0, by0 = 0, bx1 = 0, by1 = 0;
   bool needFull = true;
   uint32_t lastT = 0;
@@ -161,7 +162,7 @@ static void textGlyph(GFXcanvas1 &c, int x, int y, int size, const char *s) {
 }
 
 // ---------------- eyes ----------------
-static float eyeCX(int side, const EyeP &e) { return SCR_W / 2 + side * 58 + e.x + fc.gx * 22; }
+static float eyeCX(int side, const EyeP &e) { return SCR_W / 2 + side * 58 * fc.spacing + e.x + fc.gx * 22; }
 static float eyeCY(const EyeP &e) { return FACE_H / 2 + e.y + fc.gy * 9; }
 
 void drawEye(int side, const EyeP &e, uint8_t glyph, uint32_t t) {
@@ -271,7 +272,7 @@ void drawFx(uint32_t t) {
   if (f & FX_QUEST) textGlyph(faceB, 278, 6 + (int)(sinf(t / 300.0f) * 3), 3, "?");
   if (f & FX_BLUSH) {
     for (int s = -1; s <= 1; s += 2) {
-      int bx = SCR_W / 2 + s * 58 + fc.gx * 22, by = FACE_H / 2 + 25 + fc.gy * 9;
+      int bx = SCR_W / 2 + s * 58 * fc.spacing + fc.gx * 22, by = FACE_H / 2 + 25 + fc.gy * 9;
       faceB.fillEllipse(bx + s * 6, by, 9, 3, 1);
       mark(bx + s * 6 - 9, by - 3, bx + s * 6 + 9, by + 3);
     }
@@ -378,60 +379,56 @@ void faceRender(uint32_t t) {
 
 uint16_t faceFg() {
   uint16_t base = fc.dim ? rgb565(150, 162, 190) : C_WHITE;
-  return fc.red > 0.05f ? blend565(base, C_RED, (int)(fc.red * 256)) : base;
+  return fc.red > 0.05f ? blend565(base, C_RED, (int)(fc.red * 32)) : base;
 }
+uint16_t faceAccent() { return fc.dim ? blend565(fc.accent, C_BLACK, 9) : fc.accent; }
 
-// Where the face goes on screen. scale 1 = full size (320 x 70); smaller scales
-// are drawn by sampling the full-size layers, so every expression works at any size.
-struct FaceView { int x, y, w, h; float scale; };
+// Where the face canvas (320 x 70 design) is shown: centre on screen and scale.
+struct EyesView { float cx, cy, scale; };
 
 static inline bool bitAt(const uint8_t *buf, int x, int y) {
   if (x < 0 || y < 0 || x >= SCR_W || y >= FACE_H) return false;
   return buf[y * ((SCR_W + 7) / 8) + (x >> 3)] & (0x80 >> (x & 7));
 }
 
-// Streams the face to the sink: only the changed rectangle at full size, the
-// whole (small) panel otherwise.
-void facePush(Sink &s, bool full, const FaceView &v) {
-  uint16_t fg = faceFg(), ac = fc.dim ? blend565(fc.accent, C_BLACK, 70) : fc.accent;
+// Screen rectangle covered by what was drawn this frame (plus a margin).
+Rect eyesRect(const EyesView &v) {
+  if (mxx <= mnx) return { 0, 0, 0, 0 };
+  float s = v.scale;
+  return { (int16_t)(v.cx + (mnx - SCR_W / 2) * s - 2), (int16_t)(v.cy + (mny - FACE_H / 2) * s - 2),
+           (int16_t)(v.cx + (mxx - SCR_W / 2) * s + 3), (int16_t)(v.cy + (mxy - FACE_H / 2) * s + 3) };
+}
+
+// Composites the eyes into the band canvas inside clip. Full size is crisp;
+// smaller sizes are anti-aliased (4x4 samples per pixel).
+void drawEyes(Pen &p, const EyesView &v, Rect clip) {
+  Rect r = clipR(eyesRect(v), clip);
+  r = clipR(r, { 0, (int16_t)p.oy, SCR_W, (int16_t)(p.oy + BAND_H) });
+  if (r.empty()) return;
   const uint8_t *A = faceA.getBuffer(), *Bp = faceB.getBuffer();
-  if (v.scale >= 0.99f) {
-    int x0 = min(mnx, fc.bx0), y0 = min(mny, fc.by0), x1 = max(mxx, fc.bx1), y1 = max(mxy, fc.by1);
-    fc.bx0 = mnx; fc.by0 = mny; fc.bx1 = mxx; fc.by1 = mxy;
-    if (full || fc.needFull) { x0 = 0; y0 = 0; x1 = SCR_W; y1 = FACE_H; fc.needFull = false; }
-    x0 = max(0, x0); y0 = max(0, y0); x1 = min(SCR_W, x1); y1 = min(FACE_H, y1);
-    if (x1 <= x0 || y1 <= y0) return;
-    const int stride = (SCR_W + 7) / 8;
-    s.begin(v.x + x0, v.y + y0, x1 - x0, y1 - y0);
-    for (int y = y0; y < y1; y++) {
-      const uint8_t *ra = A + y * stride, *rb = Bp + y * stride;
-      for (int x = x0; x < x1; x++) {
-        uint8_t m = 0x80 >> (x & 7);
-        lineBuf[x - x0] = (rb[x >> 3] & m) ? ac : (ra[x >> 3] & m) ? fg : C_BLACK;
+  uint16_t fg = faceFg(), ac = faceAccent();
+  float inv = 1.0f / v.scale;
+  bool crisp = v.scale > 0.97f;
+  for (int y = r.y0; y < r.y1; y++) {
+    uint16_t *row = p.buf() + (y - p.oy) * SCR_W;
+    float sy = FACE_H / 2 + (y + 0.5f - v.cy) * inv;
+    for (int x = r.x0; x < r.x1; x++) {
+      float sx = SCR_W / 2 + (x + 0.5f - v.cx) * inv;
+      if (crisp) {
+        int ix = (int)floorf(sx), iy = (int)floorf(sy);
+        if (bitAt(Bp, ix, iy)) row[x] = ac;
+        else if (bitAt(A, ix, iy)) row[x] = fg;
+        continue;
       }
-      s.row(lineBuf, x1 - x0);
-    }
-    s.end();
-    return;
-  }
-  // small panel: each output pixel looks at a 3x3 grid inside its source block
-  fc.needFull = true;
-  float inv = 1.0f / v.scale, d = inv * 0.33f;
-  s.begin(v.x, v.y, v.w, v.h);
-  for (int oy = 0; oy < v.h; oy++) {
-    float sy = FACE_H / 2 + (oy + 0.5f - v.h / 2.0f) * inv;
-    for (int ox = 0; ox < v.w; ox++) {
-      float sx = SCR_W / 2 + (ox + 0.5f - v.w / 2.0f) * inv;
       int na = 0, nb = 0;
-      for (int j = -1; j <= 1; j++)
-        for (int i = -1; i <= 1; i++) {
-          int px = (int)(sx + i * d), py = (int)(sy + j * d);
+      for (int j = 0; j < 4; j++)
+        for (int i = 0; i < 4; i++) {
+          int px = (int)floorf(sx + (i - 1.5f) * inv * 0.25f), py = (int)floorf(sy + (j - 1.5f) * inv * 0.25f);
           if (bitAt(Bp, px, py)) nb++;
           else if (bitAt(A, px, py)) na++;
         }
-      lineBuf[ox] = nb >= 3 ? ac : na >= 4 ? fg : C_BLACK;
+      if (nb) row[x] = blend565(row[x], ac, nb * 2);
+      if (na) row[x] = blend565(row[x], fg, na * 2);
     }
-    s.row(lineBuf, v.w);
   }
-  s.end();
 }

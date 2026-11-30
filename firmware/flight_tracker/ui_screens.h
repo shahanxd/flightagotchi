@@ -1,41 +1,23 @@
-// ui_screens.h - what each screen mode shows. All drawing goes through a Pen
-// in screen coordinates (see renderBands in ui_core.h).
+// ui_screens.h - what is drawn where.
 //
-//  IDLE  (no plane)   menu | sky 18-109 | eyes 110-179 | clock + weather 180-239
-//  TRACK (plane near) menu | flight, airline, ROUTE, type 18-121 (eyes panel top right)
-//                          | altitude / speed / distance 122-157 | sky strip 158-219 | status 220-239
-//  FLYBY (closest point, ~8 s) menu | big sky with a 2x plane and caption 18-169 | big eyes 170-239
+//   menu bar    0-15    name, temperature, clock, live dot (or a toast)
+//   sky        16-123   real sky; idle: a dot-matrix clock; plane: the plane mascot + its tag
+//   panel     124-239   idle: the eyes on their face plate; plane: a boarding pass
 #pragma once
-
-const int IDLE_SKY_Y = 18, IDLE_SKY_H = 92, IDLE_FACE_Y = 110, IDLE_CARD_Y = 180;
-const int TR_HEAD_Y = 18, TR_HEAD_H = 104, TR_STATS_Y = 122, TR_STATS_H = 36;
-const int TR_SKY_Y = 158, TR_SKY_H = 62, TR_STATUS_Y = 220, TR_STATUS_H = 20;
-const int FLY_SKY_Y = 18, FLY_SKY_H = 152, FLY_FACE_Y = 170;
-const FaceView FACE_IDLE = { 0, IDLE_FACE_Y, SCR_W, FACE_H, 1.0f };
-const FaceView FACE_TRACK = { 234, 22, 82, 50, 0.4f };
-const FaceView FACE_FLY = { 0, FLY_FACE_Y, SCR_W, FACE_H, 1.0f };
 
 void fmtThousands(char *out, int v) {
   if (v < 0) { sprintf(out, "%d", v); return; }
   if (v >= 1000) sprintf(out, "%d,%03d", v / 1000, v % 1000);
   else sprintf(out, "%d", v);
 }
+void upperStr(char *s) { for (; *s; s++) *s = toupper((unsigned char)*s); }
 
-void lowerStr(char *s) { for (; *s; s++) *s = tolower((unsigned char)*s); }
+bool haveWeather() { return view.wx.ok || skyOv.on; }
 
-// Temperature right-aligned at xr ("24°" or "24°C") with a drawn degree ring
-void tempRight(Pen &p, int xr, int y, int size, uint16_t c, float t, bool unit) {
-  char n[8];
-  snprintf(n, sizeof n, "%d", (int)lroundf(t));
-  int r = size, ringW = 2 * r + 2;
-  int w = (int)strlen(n) * 6 * size + ringW + (unit ? 6 * size : 0);
-  int x = xr - w;
-  p.text(x, y, size, c, n);
-  int rx = x + (int)strlen(n) * 6 * size + r;
-  p.ring(rx, y + r, r, c);
-  if (size > 2) p.ring(rx, y + r, r - 1, c);
-  if (unit) p.text(rx + r + 2, y, size, c, "C");
-}
+int moonLit() { return (int)lroundf((1 - cosf(2 * PI * sky.moonPhase)) / 2 * 100); }
+
+// degree ring after text drawn with the plain font (size s)
+void degreeAt(Pen &p, int x, int y, int s, uint16_t c) { p.ring(x + s, y + s, s, c); }
 
 void planeGlyph(Pen &p, int x, int y, uint16_t c) {
   p.fill(x, y - 1, 12, 3, c);
@@ -45,36 +27,33 @@ void planeGlyph(Pen &p, int x, int y, uint16_t c) {
   p.tri(x + 11, y - 1, x + 11, y + 1, x + 13, y, c);
 }
 
-void drawSpriteIcon(Pen &p, int spr, int x, int y, bool dim) {
-  const SpriteDef &s = SPRITES[spr];
-  int step = s.w > 58 ? 2 : 1;
-  static const uint16_t pal[8] = { 0, 0xF7BE, 0xC618, 0x2945, C_AMBER, C_WHITE, 0x2945, 0x8410 };
-  for (int yy = 0; yy < s.h; yy += step)
-    for (int xx = 0; xx < s.w; xx += step) {
-      uint8_t i = sprPix(s, xx, yy);
-      if (!i) continue;
-      p.px(x + xx / step, y + yy / step, dim ? blend565(pal[i], C_BLACK, 200) : pal[i]);
-    }
+// 32x32 logo with rounded corners (or a coloured tile with the airline code)
+void drawLogo(Pen &p, int x, int y, int airline, const char *pre, uint16_t bg) {
+  if (airline >= 0) p.image(x, y, 32, 32, AIRLINES[airline].logo);
+  else {
+    p.fill(x, y, 32, 32, pre[0] ? prefixColour(pre) : 0x3186);
+    if (pre[0]) p.textC(x + 16, y + 12, 1, C_WHITE, pre);
+    else planeGlyph(p, x + 9, y + 16, C_WHITE);
+  }
+  static const uint8_t K[4] = { 3, 2, 1, 1 };      // rounded corners, radius ~4
+  for (int r = 0; r < 4; r++) {
+    p.hline(x, y + r, K[r], bg); p.hline(x + 32 - K[r], y + r, K[r], bg);
+    p.hline(x, y + 31 - r, K[r], bg); p.hline(x + 32 - K[r], y + 31 - r, K[r], bg);
+  }
 }
 
-void moonText(char *out, size_t n) {
-  int lit = (int)lroundf((1 - cosf(2 * PI * sky.moonPhase)) / 2 * 100);
-  snprintf(out, n, "moon %d%%", lit);
-}
-
-bool haveWeather() { return view.wx.ok || skyOv.on; }
-
-// ---------------- menu bar ----------------
+// ================================================================
+// Menu bar
+// ================================================================
 void drawMenuBar(Pen &p) {
   uint32_t now = millis();
   bool toastOn = toastUntil > now;
   p.fill(0, 0, SCR_W, MENU_H, toastOn ? C_AMBER : C_BAR);
   p.hline(0, MENU_H - 1, SCR_W, C_BLACK);
-  if (toastOn) { p.text(8, 5, 1, C_BLACK, toastText); return; }
-  planeGlyph(p, 7, 8, C_BLACK);
-  p.text(24, 5, 1, C_BLACK, "flightagotchi");
-  if (!cfg.sound) p.text(106, 5, 1, C_BLACK, "[muted]");
-
+  if (toastOn) { p.text(8, 4, 1, C_BLACK, toastText); return; }
+  planeGlyph(p, 7, 7, C_BLACK);
+  p.text(24, 4, 1, C_BLACK, "flightagotchi");
+  if (!cfg.sound) p.text(106, 4, 1, C_BLACK, "[muted]");
   char t[8] = "--:--";
   struct tm tm;
   if (getLocalTime(&tm, 0)) snprintf(t, sizeof t, "%02d:%02d", tm.tm_hour, tm.tm_min);
@@ -82,90 +61,110 @@ void drawMenuBar(Pen &p) {
   if (view.netState == NET_OFFLINE) dot = C_RED;
   else if (view.netState != NET_ONLINE || !view.lastOkMs) dot = (now / 500) & 1 ? C_AMBER : C_BAR;
   else dot = now - view.lastOkMs < 15000 ? 0x0560 : C_AMBER;
-  p.disc(SCR_W - 9, 8, 3, dot);
-  p.textR(SCR_W - 17, 5, 1, C_BLACK, t);
-  if (haveWeather()) tempRight(p, SCR_W - 52, 5, 1, C_BLACK, sky.temp, true);
-}
-
-// ---------------- badge ----------------
-void drawBadge(Pen &p, int x, int y) {
-  if (fo.airline >= 0) { p.image(x, y, 32, 32, AIRLINES[fo.airline].badge); return; }
-  uint16_t c = ct.pre[0] ? prefixColour(ct.pre) : 0x3186;
-  p.rrect(x, y, 32, 32, 7, c);
-  if (ct.pre[0]) p.textC(x + 16, y + 12, 1, C_WHITE, ct.pre);
-  else planeGlyph(p, x + 9, y + 16, C_WHITE);
-}
-
-// ---------------- TRACK: the flight, big ----------------
-void drawTrackHeader(Pen &p) {
-  drawBadge(p, 8, 24);
-  p.text(48, 22, 3, C_WHITE, ct.flight);
-  char b[48];
-  strlcpy(b, ct.airline, 15);
-  p.text(48, 50, 2, C_SOFT, b);
-
-  if (ct.route[0]) p.text(8, 74, 4, C_AMBER, ct.route);
-  else p.text(8, 82, 2, C_DIM, (!fo.demo && !selRouteLoaded && fo.p.callsign[0]) ? "route: looking up" : "route unknown");
-  p.textR(312, 76, 2, C_WHITE, ct.type);
-  p.textR(312, 96, 1, C_DIM, ct.kind);
-  if (ct.cities[0]) p.text(8, 110, 1, C_SOFT, ct.cities);
-}
-
-void statCol(Pen &p, int x, const char *label, const char *value, const char *unit, uint16_t c) {
-  p.text(x, TR_STATS_Y + 2, 1, C_DIM, label);
-  p.text(x, TR_STATS_Y + 14, 2, c, value);
-  p.text(x + (int)strlen(value) * 12 + 3, TR_STATS_Y + 21, 1, C_SOFT, unit);
-}
-
-void drawTrackStats(Pen &p) {
-  char v[16], u[12];
-  fmtThousands(v, fo.p.alt);
-  snprintf(u, sizeof u, "ft %s", fo.p.vrate > 300 ? "\x18" : fo.p.vrate < -300 ? "\x19" : "");
-  statCol(p, 8, "ALTITUDE", v, u, C_WHITE);
-  snprintf(v, sizeof v, "%d", (int)(fo.p.gs * 1.852));
-  statCol(p, 118, "SPEED", v, "km/h", C_WHITE);
-  snprintf(v, sizeof v, "%.1f", fo.g.dist);
-  snprintf(u, sizeof u, "km %s", compass(fo.g.bearing));
-  statCol(p, 218, "DISTANCE", v, u, fo.g.dist <= cfg.overheadKm ? C_AMBER : C_WHITE);
-}
-
-void drawTrackStatus(Pen &p) {
-  char b[56];
-  uint16_t c = C_SOFT;
-  if (fo.g.dist <= cfg.overheadKm || fabsf(fo.s) < 0.7f) {
-    snprintf(b, sizeof b, "OVERHEAD! look %s, %d deg up", compass(fo.g.bearing), (int)fo.g.elev);
-    c = C_AMBER;
-  } else if (fo.s < 0 && fo.g.tcpa > 0) {
-    snprintf(b, sizeof b, "coming: closest %.1f km in %d:%02d", fo.g.dcpa, (int)fo.g.tcpa / 60, (int)fo.g.tcpa % 60);
-    c = C_YELLOW;
-  } else snprintf(b, sizeof b, "moving away, %s of you", compass(fo.g.bearing));
-  p.text(8, TR_STATUS_Y + 6, 1, c, b);
-  if (fo.demo) p.textR(312, TR_STATUS_Y + 6, 1, C_DIM, "demo");
-}
-
-// ---------------- IDLE: clock and weather ----------------
-void drawIdleCard(Pen &p, uint32_t now) {
-  int y = IDLE_CARD_Y;
-  char b[52];
-  p.hline(0, y, SCR_W, 0x2104);
-  struct tm t;
-  if (getLocalTime(&t, 0)) {
-    snprintf(b, sizeof b, "%02d:%02d", t.tm_hour, t.tm_min);
-    p.text(8, y + 7, 4, C_WHITE, b);
-    strftime(b, sizeof b, "%a %d %b", &t);
-    lowerStr(b);
-    p.text(8, y + 45, 1, C_DIM, b);
-  } else p.text(8, y + 7, 4, C_DIM, "--:--");
-
+  p.disc(SCR_W - 9, 7, 3, dot);
+  p.textR(SCR_W - 17, 4, 1, C_BLACK, t);
   if (haveWeather()) {
-    tempRight(p, 312, y + 7, 3, C_WHITE, sky.temp, false);
-    if (sky.aqi > 100) snprintf(b, sizeof b, "%s, aqi %d", sky.fog ? "fog" : wxWord(sky.code), sky.aqi);
-    else snprintf(b, sizeof b, "%s", sky.fog ? "fog" : wxWord(sky.code));
-    p.textR(312, y + 35, 1, sky.aqi > 150 ? C_AMBER : C_SOFT, b);
+    char b[8];
+    snprintf(b, sizeof b, "%d C", (int)lroundf(sky.temp));
+    int x = SCR_W - 56 - (int)strlen(b) * 6;
+    p.text(x, 4, 1, C_BLACK, b);
+    degreeAt(p, x + ((int)strlen(b) - 2) * 6 + 1, 3, 1, C_BLACK);
   }
-  if (view.netState == NET_CONNECTING) snprintf(b, sizeof b, view.ssid[0] ? "connecting to %.16s" : "connecting...", view.ssid);
-  else if (view.netState == NET_OFFLINE) strcpy(b, "no WiFi - retrying");
-  else if (!view.lastOkMs) strcpy(b, "getting planes...");
+}
+
+// ================================================================
+// Sky overlays: idle clock, weather popup
+// ================================================================
+const Rect CLOCK_RECT = { 8, SKY_Y + 6, 178, SKY_Y + 82 };
+const Rect POPUP_RECT = { 30, SKY_Y + 9, 290, SKY_Y + 99 };
+
+bool clockVisible() { return !plane.on && !ghost.on && wxPopUntil <= millis(); }
+
+void glass(Pen &p, Rect r, int rad) {               // rounded, darkened "glass" card
+  for (int y = max((int)r.y0, p.oy); y < min((int)r.y1, p.oy + BAND_H); y++) {
+    int dy = y < r.y0 + rad ? r.y0 + rad - y : y >= r.y1 - rad ? y - (r.y1 - rad - 1) : 0;
+    int inset = dy ? rad - (int)sqrtf((float)(rad * rad - dy * dy)) : 0;
+    p.shade(r.x0 + inset, y, r.w() - 2 * inset, 1, rgb565(8, 10, 16), 22);
+  }
+}
+
+void drawSkyOverlay(Pen &p, Rect clip) {
+  uint32_t now = millis();
+  char b[48];
+  if (wxPopUntil > now && overlaps(POPUP_RECT, clip)) {
+    Rect r = POPUP_RECT;
+    glass(p, r, 9);
+    if (!haveWeather()) { dotText(p, r.x0 + 14, r.y0 + 36, "NO WEATHER YET", 2, C_SOFT); return; }
+    snprintf(b, sizeof b, "%d", (int)lroundf(sky.temp));
+    dotText(p, r.x0 + 12, r.y0 + 12, b, 4, C_WHITE);
+    int w = dotWidth(b, 4);
+    p.ring(r.x0 + 12 + w + 5, r.y0 + 15, 3, C_WHITE);
+    strlcpy(b, sky.fog ? "fog" : wxWord(sky.code), sizeof b);
+    upperStr(b);
+    dotText(p, r.x0 + 34 + w, r.y0 + 14, b, 2, C_WHITE);
+    snprintf(b, sizeof b, "WIND %d KM/H %s   CLOUD %d%%", (int)sky.wind, compass(sky.windDir), sky.cloud);
+    p.text(r.x0 + 34 + w, r.y0 + 32, 1, C_SOFT, b);
+    snprintf(b, sizeof b, "AIR QUALITY %d  %s", sky.aqi, aqiWord(sky.aqi));
+    upperStr(b);
+    p.text(r.x0 + 12, r.y0 + 52, 1, sky.aqi > 150 ? C_AMBER : C_SOFT, b);
+    snprintf(b, sizeof b, "SUN %02d:%02d - %02d:%02d    MOON %d%%", sky.sunrise / 60, sky.sunrise % 60,
+             sky.sunset / 60, sky.sunset % 60, moonLit());
+    p.text(r.x0 + 12, r.y0 + 66, 1, C_SOFT, b);
+    return;
+  }
+  if (!clockVisible() || !overlaps(CLOCK_RECT, clip)) return;
+  glass(p, CLOCK_RECT, 10);
+  struct tm t;
+  bool have = getLocalTime(&t, 0);
+  if (have) snprintf(b, sizeof b, "%02d:%02d", t.tm_hour, t.tm_min);
+  else strcpy(b, "--:--");
+  dotText(p, 18, SKY_Y + 13, b, 5, C_WHITE);
+  if (have) {
+    strftime(b, sizeof b, "%a %d %b", &t);
+    upperStr(b);
+    p.text(19, SKY_Y + 55, 1, C_SOFT, b);
+  }
+  if (haveWeather()) {
+    snprintf(b, sizeof b, "%d  %s", (int)lroundf(sky.temp), sky.fog ? "fog" : wxWord(sky.code));
+    upperStr(b);
+    if (sky.aqi > 100) { char a[16]; snprintf(a, sizeof a, "  AQI %d", sky.aqi); strlcat(b, a, sizeof b); }
+    p.text(19, SKY_Y + 67, 1, C_WHITE, b);
+    int dx = 19 + (snprintf(nullptr, 0, "%d", (int)lroundf(sky.temp))) * 6;
+    p.ring(dx + 1, SKY_Y + 68, 1, C_WHITE);
+  }
+}
+
+// ================================================================
+// The tag under the plane ("closest 0.5 km in 0:18")
+// ================================================================
+Rect tagRect() {
+  if (!plane.on || !tagText[0]) return { 0, 0, 0, 0 };
+  Rect pr = planeRect(plane);
+  int w = strlen(tagText) * 6 + 8, h = 11;
+  int x = constrain((int)plane.cx - w / 2, 2, SCR_W - w - 2);
+  int y = pr.y1 + 1;
+  if (y + h > PANEL_Y - 2) y = pr.y0 - h - 1;
+  return mkRect(x, y, w, h);
+}
+
+void drawPlaneTag(Pen &p, Rect clip) {
+  Rect r = tagRect();
+  if (r.empty() || !overlaps(r, clip)) return;
+  glass(p, r, 4);
+  p.text(r.x0 + 4, r.y0 + 2, 1, tagHot ? C_AMBER : C_WHITE, tagText);
+}
+
+// ================================================================
+// Panel: idle face, boarding pass
+// ================================================================
+void drawIdlePanel(Pen &p) {
+  drawPlate(p, PANEL_DOCK, true);
+  if (eyesAt == AT_PANEL) drawEyes(p, { PANEL_DOCK.cx, PANEL_DOCK.cy, 1.0f }, MAIN_AREA);
+  char b[48];
+  uint32_t now = millis();
+  if (view.netState == NET_CONNECTING) snprintf(b, sizeof b, view.ssid[0] ? "CONNECTING TO %.18s" : "CONNECTING...", view.ssid);
+  else if (view.netState == NET_OFFLINE) strcpy(b, "NO WIFI - RETRYING");
+  else if (!view.lastOkMs) strcpy(b, "LOOKING FOR PLANES...");
   else {
     float bestD = 1e9;
     int bi = -1;
@@ -175,58 +174,121 @@ void drawIdleCard(Pen &p, uint32_t now) {
     }
     if (bi >= 0) {
       Geo g = predict(view.p[bi], now);
-      const Plane &pl = view.p[bi];
-      snprintf(b, sizeof b, "nearest %s %.0f km %s", pl.callsign[0] ? pl.callsign : pl.hex, g.dist, compass(g.bearing));
-    } else strcpy(b, "quiet sky");
+      snprintf(b, sizeof b, "NEAREST %s  %.0f KM %s", view.p[bi].callsign[0] ? view.p[bi].callsign : view.p[bi].hex,
+               g.dist, compass(g.bearing));
+    } else strcpy(b, "QUIET SKY");
   }
-  p.textR(312, y + 47, 1, C_DIM, b);
+  p.text(12, PANEL_Y + 98, 1, C_GREY, b);
+  snprintf(b, sizeof b, "%d TODAY", lg.today);
+  p.textR(308, PANEL_Y + 98, 1, C_GREY, b);
 }
 
-void drawWeatherCard(Pen &p) {
-  int y = IDLE_CARD_Y;
-  char b[60], m[16];
-  p.hline(0, y, SCR_W, 0x2104);
-  p.text(8, y + 5, 1, C_AMBER, "the sky right now");
-  if (!haveWeather()) { p.text(8, y + 22, 2, C_DIM, "no weather yet"); return; }
-  tempRight(p, 72, y + 18, 3, C_WHITE, sky.temp, false);
-  p.text(84, y + 16, 2, C_WHITE, sky.fog ? "fog" : wxWord(sky.code));
-  snprintf(b, sizeof b, "wind %d km/h %s, clouds %d%%", (int)sky.wind, compass(sky.windDir), sky.cloud);
-  p.text(84, y + 35, 1, C_SOFT, b);
-  moonText(m, sizeof m);
-  snprintf(b, sizeof b, "aqi %d %s  sun %02d:%02d-%02d:%02d  %s", sky.aqi, aqiWord(sky.aqi),
-           sky.sunrise / 60, sky.sunrise % 60, sky.sunset / 60, sky.sunset % 60, m);
-  p.text(8, y + 48, 1, sky.aqi > 150 ? C_AMBER : C_DIM, b);
-}
+// Boarding pass geometry
+const int PASS_X = 6, PASS_Y = PANEL_Y + 4, PASS_W = 308, PASS_H = 108, STUB_X = 222;
+const Rect PASS_CODES = { 12, (int16_t)(PANEL_Y + 48), 218, (int16_t)(PANEL_Y + 82) };
+const Rect PASS_LIVE_L = { 12, (int16_t)(PANEL_Y + 56), 218, (int16_t)(PANEL_Y + 110) };
+const Rect PASS_STUB = { (int16_t)(STUB_X + 4), (int16_t)(PANEL_Y + 8), 314, (int16_t)(PANEL_Y + 110) };
 
-void drawIdleBottom(Pen &p) {
-  if (wxCardUntil > millis()) drawWeatherCard(p);
-  else drawIdleCard(p, millis());
-}
+void drawPass(Pen &p) {
+  bool night = sky.night;
+  uint16_t paper = night ? C_PAPER_N : C_PAPER, ink = night ? rgb565(232, 230, 224) : C_INK;
+  uint16_t grey = night ? rgb565(138, 139, 146) : rgb565(128, 128, 134), red = C_RED;
+  uint32_t now = millis();
+  int P = PANEL_Y;
+  p.rrect(PASS_X, PASS_Y, PASS_W, PASS_H, 9, paper);
+  p.disc(STUB_X, PASS_Y - 1, 6, C_PANEL);                 // ticket notches + perforation
+  p.disc(STUB_X, PASS_Y + PASS_H, 6, C_PANEL);
+  for (int y = PASS_Y + 9; y < PASS_Y + PASS_H - 8; y += 5) p.vline(STUB_X, y, 2, grey);
 
-// ---------------- FLYBY caption (drawn over the sky) ----------------
-void buildCaption() {
-  capCanvas.fillScreen(0);
-  capCanvas.setTextColor(1);
-  capCanvas.setTextWrap(false);
+  // airline row
+  drawLogo(p, 14, P + 12, fo.airline, ct.pre, paper);
   char b[48];
-  capCanvas.setTextSize(2);
-  capCanvas.setCursor(8, 5);
-  snprintf(b, sizeof b, "%s  %.14s", ct.flight, ct.airline);
-  capCanvas.print(b);
-  capCanvas.setTextSize(1);
-  capCanvas.setCursor(8, 25);
-  char alt[12];
-  fmtThousands(alt, fo.p.alt);
-  snprintf(b, sizeof b, "%s  %s  %s ft", fo.p.desc[0] ? fo.p.desc : ct.type, ct.route[0] ? ct.route : "", alt);
-  capCanvas.print(b);
+  strlcpy(b, ct.airline, 14);
+  upperStr(b);
+  dotText(p, 54, P + 13, b, 2, ink);
+  snprintf(b, sizeof b, "%s  %s", ct.kind, ct.type);
+  upperStr(b);
+  p.text(54, P + 33, 1, grey, b);
+
+  // route: FROM - progress - TO
+  char code[12];
+  bool flap = now - flapSince < 700;
+  if (ct.from[0] || ct.to[0]) {
+    const char *A = ct.from[0] ? ct.from : "?", *Bc = ct.to[0] ? ct.to : "?";
+    if (flap) flapText(code, A, flapSince, now); else strlcpy(code, A, sizeof code);
+    dotText(p, 14, P + 50, code, 4, ink);
+    if (flap) flapText(code, Bc, flapSince + 120, now); else strlcpy(code, Bc, sizeof code);
+    dotTextR(p, 216, P + 50, code, 4, ink);
+    int x0 = 14 + dotWidth(A, 4) + 8, x1 = 216 - dotWidth(Bc, 4) - 8, y = P + 63;
+    float f = ct.progress >= 0 ? clampf(ct.progress, 0, 1) : 0.5f;
+    int xp = x0 + (int)((x1 - x0) * f);
+    for (int x = x0; x < x1; x += 4) p.fill(x, y, 2, 2, grey);
+    if (ct.progress >= 0) p.fill(x0, y, xp - x0, 2, red);
+    planeGlyph(p, xp - 6, y + 1, red);
+    strlcpy(b, ct.fromCity, 15); p.text(14, P + 84, 1, grey, b);
+    strlcpy(b, ct.toCity, 15); p.textR(216, P + 84, 1, grey, b);
+  } else {
+    strlcpy(code, ct.flight, sizeof code);
+    if (flap) flapText(b, code, flapSince, now); else strlcpy(b, code, sizeof b);
+    dotText(p, 14, P + 50, b, 4, ink);
+    p.text(14, P + 84, 1, grey, (!fo.demo && !selRouteLoaded && fo.p.callsign[0]) ? "LOOKING UP ROUTE..." : "ROUTE NOT KNOWN");
+  }
+  if (ct.kmToGo >= 0) {
+    if (ct.etaMin >= 60) snprintf(b, sizeof b, "%d KM TO GO  ~%dH %02dM", ct.kmToGo, ct.etaMin / 60, ct.etaMin % 60);
+    else if (ct.etaMin >= 0) snprintf(b, sizeof b, "%d KM TO GO  ~%d MIN", ct.kmToGo, ct.etaMin);
+    else snprintf(b, sizeof b, "%d KM TO GO", ct.kmToGo);
+    p.text(14, P + 97, 1, ink, b);
+  } else if (ct.routeKind == 2) p.text(14, P + 97, 1, ink, "ARRIVING SOON");
+  else if (ct.routeKind == 3) p.text(14, P + 97, 1, ink, "JUST TOOK OFF");
+
+  // stub: flight, altitude, distance
+  int sx = STUB_X + 8;
+  p.text(sx, P + 11, 1, grey, "FLIGHT");
+  if (flap) flapText(code, ct.flight, flapSince + 60, now); else strlcpy(code, ct.flight, sizeof code);
+  dotText(p, sx, P + 21, code, strlen(code) > 7 ? 1 : 2, ink);
+  p.text(sx, P + 41, 1, grey, "ALT FT");
+  fmtThousands(b, fo.p.alt);
+  dotText(p, sx, P + 51, b, 2, ink);
+  if (fo.p.vrate > 300 || fo.p.vrate < -300) {
+    int ax = sx + dotWidth(b, 2) + 4;
+    if (ax < 308) {
+      if (fo.p.vrate > 0) p.tri(ax, P + 59, ax + 6, P + 59, ax + 3, P + 53, red);
+      else p.tri(ax, P + 53, ax + 6, P + 53, ax + 3, P + 59, red);
+    }
+  }
+  p.text(sx, P + 71, 1, grey, "DIST KM");
+  snprintf(b, sizeof b, "%.1f", fo.g.dist);
+  dotText(p, sx, P + 81, b, 2, fo.g.dist <= cfg.overheadKm ? red : ink);
+  p.text(sx + dotWidth(b, 2) + 4, P + 88, 1, grey, compass(fo.g.bearing));
+  snprintf(b, sizeof b, "%d KM/H", (int)(fo.p.gs * 1.852));
+  p.text(sx, P + 99, 1, grey, b);
+  if (fo.demo) p.textR(306, P + 99, 1, red, "DEMO");
 }
 
-// ---------------- pages ----------------
+void drawPanel(Pen &p) {
+  if (panelMode == PM_PASS) drawPass(p);
+  else drawIdlePanel(p);
+  if (revealY > PANEL_Y && revealY - 2 >= p.oy && revealY - 2 < p.oy + BAND_H)   // the "printer" line
+    p.fill(PASS_X, revealY - 2, PASS_W, 2, C_RED);
+}
+
+void drawFlyingEyes(Pen &p, Rect clip) {
+  if (eyesAt != AT_FLYING) return;
+  Dock d = flightNow(millis());
+  Rect r = dockRect(d);
+  if (!overlaps(r, clip)) return;
+  drawPlate(p, d, false);
+  drawEyes(p, { d.cx, d.cy, d.scale }, clip);
+}
+
+// ================================================================
+// Pages
+// ================================================================
 void drawPortalPage(Pen &p) {
-  p.text(12, 30, 2, C_AMBER, "WiFi setup");
+  dotText(p, 12, 28, "WIFI SETUP", 3, C_AMBER);
   p.text(12, 58, 1, C_WHITE, "No known WiFi here. To add one:");
   p.text(12, 76, 1, C_WHITE, "1. On your phone, join WiFi:");
-  p.text(24, 90, 2, C_WHITE, "Skywatch-Setup");
+  dotText(p, 24, 90, "Skywatch-Setup", 2, C_WHITE);
   p.text(12, 114, 1, C_WHITE, "2. A page opens (or visit 192.168.4.1)");
   p.text(12, 130, 1, C_WHITE, "3. 'Configure WiFi' > pick network > Save");
   p.text(12, 154, 1, C_DIM, "Only 2.4 GHz networks. Saved ones are kept.");
@@ -236,61 +298,67 @@ void drawPortalPage(Pen &p) {
 
 void drawInfoPage(Pen &p) {
   char b[64];
-  p.text(8, 24, 2, C_AMBER, "info");
+  dotText(p, 8, 24, "INFO", 3, C_AMBER);
   snprintf(b, sizeof b, "WiFi      %.24s (%d dBm)", view.ssid, WiFi.RSSI());
-  p.text(8, 46, 1, C_WHITE, b);
-  p.text(8, 58, 1, C_WHITE, "Settings  http://" HOSTNAME ".local");
+  p.text(8, 52, 1, C_WHITE, b);
+  p.text(8, 64, 1, C_WHITE, "Settings  http://" HOSTNAME ".local");
   snprintf(b, sizeof b, "       or http://%s", view.ip);
-  p.text(8, 70, 1, C_WHITE, b);
+  p.text(8, 76, 1, C_WHITE, b);
   snprintf(b, sizeof b, "Password  %s  (user: admin)", devicePw);
-  p.text(8, 82, 1, C_AMBER, b);
+  p.text(8, 88, 1, C_AMBER, b);
   snprintf(b, sizeof b, "Location  %.4f, %.4f  %s", homeLat, homeLon, locSource);
-  p.text(8, 96, 1, C_SOFT, b);
+  p.text(8, 102, 1, C_SOFT, b);
   snprintf(b, sizeof b, "Firmware %s, up %lu min, %u KB free", FW_VERSION, (unsigned long)(millis() / 60000), ESP.getFreeHeap() / 1024);
-  p.text(8, 108, 1, C_DIM, b);
-
-  p.text(8, 126, 1, C_AMBER, "BUTTONS");
-  p.text(8, 138, 1, C_BAR, "left   tap: next plane    hold: standby");
-  p.text(8, 148, 1, C_BAR, "right  tap: sound on/off  hold: this page");
-  p.text(8, 158, 1, C_BAR, "       hold 8 s: add WiFi   both 10 s: reset");
-  p.text(8, 174, 1, C_AMBER, "TOUCH");
-  p.text(8, 186, 1, C_BAR, "eyes   tap: poke         hold: demo flyover");
-  p.text(8, 196, 1, C_BAR, "sky    tap: weather/replay  hold: this page");
-  p.text(8, 206, 1, C_BAR, "info   tap: next plane   hold: logbook");
-  p.text(8, 222, 1, C_DIM, touchCalibrated() ? "Swipe: pages. Hold here (or left button): recalibrate"
+  p.text(8, 114, 1, C_DIM, b);
+  p.text(8, 132, 1, C_AMBER, "BUTTONS");
+  p.text(8, 144, 1, C_BAR, "left   tap: next plane    hold: standby");
+  p.text(8, 154, 1, C_BAR, "right  tap: sound on/off  hold: this page");
+  p.text(8, 164, 1, C_BAR, "       hold 8 s: add WiFi   both 10 s: reset");
+  p.text(8, 180, 1, C_AMBER, "TOUCH");
+  p.text(8, 192, 1, C_BAR, "eyes / plane  tap: play    hold: demo");
+  p.text(8, 202, 1, C_BAR, "sky           tap: weather hold: this page");
+  p.text(8, 212, 1, C_BAR, "pass          tap: next    hold: logbook");
+  p.text(8, 226, 1, C_DIM, touchCalibrated() ? "Swipe: pages.  Hold here: recalibrate touch"
                                              : "Touch the screen once to set up touch");
 }
 
 void drawLogPage(Pen &p) {
   int y = PAGE_Y;
   char b[64], n1[16];
-  p.text(8, y + 6, 2, C_AMBER, "logbook");
-  snprintf(b, sizeof b, "%d/%d airlines", logAirlineCount(), AIRLINE_COUNT);
-  p.textR(312, y + 10, 1, C_SOFT, b);
+  dotText(p, 8, y + 8, "LOGBOOK", 3, C_AMBER);
+  snprintf(b, sizeof b, "%d/%d", logAirlineCount(), AIRLINE_COUNT);
+  dotTextR(p, 312, y + 10, b, 2, C_WHITE);
+  p.textR(312, y + 26, 1, C_GREY, "AIRLINES");
   fmtThousands(n1, lg.total);
-  snprintf(b, sizeof b, "%s planes spotted, %d today", n1, lg.today);
-  p.text(8, y + 28, 1, C_WHITE, b);
+  snprintf(b, sizeof b, "%s PLANES SPOTTED, %d TODAY", n1, lg.today);
+  p.text(8, y + 38, 1, C_WHITE, b);
   if (lg.total) {
     fmtThousands(n1, lg.highest);
-    snprintf(b, sizeof b, "closest %.1f km %s  highest %s ft", lg.closestKm, lg.closestCs, n1);
-    p.text(8, y + 40, 1, C_DIM, b);
+    snprintf(b, sizeof b, "CLOSEST %.1f KM %s   HIGHEST %s FT", lg.closestKm, lg.closestCs, n1);
+    p.text(8, y + 50, 1, C_GREY, b);
   }
-  for (int i = 0; i < 10; i++) {
-    int kind = i + 1;
-    int cx = 6 + (i % 5) * 63, cy = y + 54 + (i / 5) * 37;
-    drawSpriteIcon(p, KIND_SPRITE[kind], cx, cy, lg.kind[kind] == 0);
-    snprintf(b, sizeof b, "%s %lu", KIND_SHORT[kind], (unsigned long)lg.kind[kind]);
-    p.text(cx, cy + 25, 1, lg.kind[kind] ? C_WHITE : C_DIM, b);
+  int shown = 0, x = 8, yy = y + 64;
+  for (int i = 0; i < AIRLINE_COUNT && shown < 32; i++) {
+    if (!logHasAirline(i)) continue;
+    drawLogo(p, x, yy, i, "", C_BLACK);
+    shown++;
+    x += 38;
+    if (x > 280) { x = 8; yy += 38; }
   }
-  for (int i = 0; i < AIRLINE_COUNT; i++) {
-    int bx = 7 + (i % 18) * 17, by = y + 130 + (i / 18) * 17;
-    p.imageHalf(bx, by, 32, 32, AIRLINES[i].badge, logHasAirline(i) ? 256 : 55);
+  if (!shown) p.text(8, y + 92, 1, C_GREY, "Airlines appear here as their planes pass by.");
+  b[0] = 0;
+  for (int k = 1; k < KIND_N; k++) {
+    if (!lg.kind[k]) continue;
+    char e[20];
+    snprintf(e, sizeof e, "%s %lu  ", KIND_SHORT[k], (unsigned long)lg.kind[k]);
+    if (strlen(b) + strlen(e) < 52) strlcat(b, e, sizeof b);
   }
-  p.text(8, y + 206, 1, C_DIM, "tap: back    swipe: pages");
+  upperStr(b);
+  p.text(8, y + 214, 1, C_GREY, b);
 }
 
 void drawCalPage(Pen &p) {
-  p.text(70, 96, 2, C_AMBER, "touch setup");
+  dotText(p, 70, 96, "TOUCH SETUP", 2, C_AMBER);
   p.text(70, 120, 1, C_WHITE, "Press the centre of each +");
   p.text(70, 132, 1, C_WHITE, "firmly, one after another.");
   p.text(70, 146, 1, C_DIM, "(a fingernail works best)");

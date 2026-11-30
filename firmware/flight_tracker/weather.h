@@ -8,6 +8,7 @@ static int hhmmToMinutes(const char *iso) {        // "2026-11-29T06:58" -> 418
   return atoi(t + 1) * 60 + atoi(t + 4);
 }
 
+#ifndef FLIGHTAGOTCHI_SIM   // the desktop simulator has no network
 bool fetchWeather(float lat, float lon, Wx &w) {
   char url[260];
   snprintf(url, sizeof url,
@@ -43,6 +44,7 @@ bool fetchWeather(float lat, float lon, Wx &w) {
                 w.temp, w.code, w.cloud, w.wind, w.aqi, w.sunrise / 60, w.sunrise % 60, w.sunset / 60, w.sunset % 60);
   return true;
 }
+#endif
 
 const char *wxWord(int code) {
   if (code == 0) return "clear";

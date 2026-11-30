@@ -8,8 +8,7 @@ struct Cloud { int16_t x, yc, w; uint8_t n; int8_t px[4], py[4]; uint8_t pr[4]; 
 
 struct Sky {
   // where it is on screen (set by the layout)
-  int   y0 = MENU_H, h = 92;
-  bool  caption = false;            // flight caption drawn over the sky (flyover)
+  int   y0 = SKY_Y, h = SKY_H;
   // inputs
   int   minute = 720;               // local time, minutes since midnight
   int   sunrise = 390, sunset = 1080;
@@ -40,26 +39,12 @@ struct Sky {
 
 uint8_t skyline[SCR_W], skyKind[SCR_W];
 
-// Caption (flight number etc.) drawn over the sky during a flyover
-const int CAP_H = 36;
-GFXcanvas1 capCanvas(SCR_W, CAP_H);
-static inline bool capBit(int x, int y) {
-  if (x < 0 || y < 0 || x >= SCR_W || y >= CAP_H) return false;
-  return capCanvas.getBuffer()[y * ((SCR_W + 7) / 8) + (x >> 3)] & (0x80 >> (x & 7));
-}
-
-struct SkyPlane {
+// The plane itself is drawn by the scene (ui_scene.h); the sky only draws its contrail.
+struct Contrail {
   bool on = false;
-  int x = 0, y = 0;                 // top-left, sky coordinates
-  uint8_t spr = 0;
-  int sc = 1;                       // 2 = big (flyover)
-  bool flip = false;                // true = flying left
-  uint16_t pal[8];
-  bool lights = false;
-  int beaconX = 0, beaconY = 0, strobeX = 0, strobeY = 0;
-  int trailLen = 0, trailY = 0;
-  uint32_t t = 0;
-} sp;
+  int tailX = 0, y = 0, len = 0, thick = 1;      // screen-relative to the sky: starts at tailX, goes away from dir
+  int dir = 1;                                    // plane flies +1 right / -1 left
+} trail;
 
 // ---------------- setup ----------------
 void buildSkyline() {
@@ -212,54 +197,6 @@ void computeSky() {
   makeClouds();
 }
 
-// ---------------- the plane ----------------
-static inline uint8_t sprPix(const SpriteDef &s, int x, int y) {
-  uint8_t b = s.px[y * ((s.w + 1) / 2) + x / 2];
-  return (x & 1) ? (b & 15) : (b >> 4);
-}
-
-// Picks colours for the plane: livery by day, a dark shape with lit windows and
-// blinking lights at night.
-void setSkyPlane(int spr, bool flip, uint16_t tail, uint16_t tailAccent, bool noWindows, bool military) {
-  sp.spr = spr;
-  sp.flip = flip;
-  bool night = sky.night;
-  RGB body = military ? RGB{ 132, 140, 118 } : RGB{ 246, 246, 248 };
-  RGB shade = military ? RGB{ 100, 108, 92 } : RGB{ 196, 200, 210 };
-  RGB win = { 44, 52, 72 };
-  RGB tl = from565(tail), ta = from565(tailAccent);
-  RGB cockpit = { 30, 38, 58 };
-  if (night) {
-    body = military ? RGB{ 40, 44, 40 } : RGB{ 44, 50, 74 };
-    shade = scalec(body, 190);
-    win = { 255, 214, 120 };
-    cockpit = { 255, 230, 160 };
-    tl = scalec(tl, 120);
-    ta = scalec(ta, 120);
-  }
-  if (noWindows) win = body;
-  sp.pal[0] = 0;
-  sp.pal[1] = to565(body);
-  sp.pal[2] = to565(shade);
-  sp.pal[3] = to565(win);
-  sp.pal[4] = to565(tl);
-  sp.pal[5] = to565(ta);
-  sp.pal[6] = to565(cockpit);
-  sp.pal[7] = night ? to565({ 70, 76, 100 }) : to565({ 130, 132, 140 });
-  sp.lights = night;
-  const SpriteDef &s = SPRITES[spr];
-  // beacon on top of the body at mid length, strobe at the tail tip
-  int mx = s.w / 2;
-  sp.beaconY = 0;
-  for (int y = 0; y < s.h; y++) if (sprPix(s, mx, y) == 1) { sp.beaconY = y - 1; break; }
-  sp.beaconX = flip ? s.w - 1 - mx : mx;
-  int tx = 1, ty = 0;
-  for (int y = 0; y < s.h && !ty; y++)
-    for (int x = 0; x < s.w / 3; x++) if (sprPix(s, x, y)) { tx = x; ty = y; break; }
-  sp.strobeX = flip ? s.w - 1 - tx : tx;
-  sp.strobeY = ty;
-}
-
 // ---------------- one pixel of sky ----------------
 static inline RGB skyPixel(int x, int y) {
   RGB c = sky.row[y];
@@ -319,29 +256,11 @@ static inline RGB skyPixel(int x, int y) {
     }
   }
   // contrail behind the plane
-  if (sp.on && sp.trailLen > 0 && y >= sp.trailY && y <= sp.trailY + sp.sc) {
-    const SpriteDef &s = SPRITES[sp.spr];
-    int d = sp.flip ? x - (sp.x + s.w * sp.sc) : sp.x - x;
-    if (d >= 0 && d < sp.trailLen) {
-      int a = (sp.trailLen - d) * (y < sp.trailY + sp.sc ? 190 : 90) / sp.trailLen;
+  if (trail.on && y >= trail.y && y < trail.y + trail.thick + 1) {
+    int d = (trail.tailX - x) * trail.dir;
+    if (d >= 0 && d < trail.len) {
+      int a = (trail.len - d) * (y < trail.y + trail.thick ? 170 : 70) / trail.len;
       c = mixc(c, { 250, 250, 255 }, a);
-    }
-  }
-  // the plane
-  if (sp.on) {
-    const SpriteDef &s = SPRITES[sp.spr];
-    int lx = x - sp.x, ly = y - sp.y;
-    if (lx >= 0 && ly >= 0 && lx < s.w * sp.sc && ly < s.h * sp.sc) {
-      lx /= sp.sc;
-      ly /= sp.sc;
-      int sx = sp.flip ? s.w - 1 - lx : lx;
-      uint8_t i = sprPix(s, sx, ly);
-      if (i == 7 && ((sp.t / 60) & 1)) i = 0;              // spinning rotor / propeller
-      if (i) c = from565(sp.pal[i]);
-      if (sp.lights) {
-        if (lx == sp.beaconX && ly == sp.beaconY && ((sp.t / 450) & 1)) c = { 255, 40, 30 };
-        if (lx == sp.strobeX && ly == sp.strobeY && (sp.t % 1300) < 120) c = { 255, 255, 255 };
-      }
     }
   }
   // rain / snow
@@ -361,10 +280,6 @@ static inline RGB skyPixel(int x, int y) {
   }
   if (sky.flash) c = mixc(c, { 255, 255, 255 }, 150);
   if (sky.hazeRow[y]) c = mixc(c, sky.hazeCol, sky.hazeRow[y]);
-  if (sky.caption && y < CAP_H) {
-    if (capBit(x, y)) c = { 255, 255, 255 };
-    else if (capBit(x - 1, y - 1) || capBit(x - 2, y - 1)) c = mixc(c, { 0, 0, 0 }, 170);
-  }
   return c;
 }
 

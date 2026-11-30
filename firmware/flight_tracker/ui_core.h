@@ -1,17 +1,37 @@
-// ui_core.h - screen layout, colours and the drawing pipeline.
+// ui_core.h - screen layout, colours, pixel sinks and the band renderer.
 //
-// Nothing is drawn straight onto the display. Every region is rendered row by
-// row into a small buffer and streamed out through a Sink, so updates never
+// Nothing is drawn straight onto the display. Regions are rendered row by row
+// into a small buffer and streamed out through a Sink, so updates never
 // flicker and the same code can stream a screenshot to serial or the web page.
 #pragma once
 
 // ---------------- Layout (landscape 320 x 240) ----------------
-// The band positions depend on the screen mode (see Layout in ui_app.h).
 const int SCR_W = 320, SCR_H = 240;
-const int MENU_H = 18;
-const int PAGE_Y = MENU_H, PAGE_H = SCR_H - MENU_H; // full pages below the menu bar
-const int SKY_MAXH = 152;                           // tallest sky (flyover mode)
-const int FACE_H = 70;                              // the face is designed at 320 x 70
+const int MENU_H = 16;
+const int SKY_Y = MENU_H, SKY_H = 108;               // 16 .. 123  the sky window
+const int PANEL_Y = SKY_Y + SKY_H, PANEL_H = SCR_H - PANEL_Y;   // 124 .. 239 the device face / boarding pass
+const int PAGE_Y = MENU_H, PAGE_H = SCR_H - MENU_H;  // full pages below the menu bar
+const int SKY_MAXH = SKY_H;
+const int FACE_H = 70;                               // the eyes are designed at 320 x 70
+
+struct Rect {
+  int16_t x0, y0, x1, y1;                            // x1 / y1 exclusive
+  bool empty() const { return x1 <= x0 || y1 <= y0; }
+  int w() const { return x1 - x0; }
+  int h() const { return y1 - y0; }
+};
+static inline Rect mkRect(int x, int y, int w, int h) { return { (int16_t)x, (int16_t)y, (int16_t)(x + w), (int16_t)(y + h) }; }
+static inline Rect unite(Rect a, Rect b) {
+  if (a.empty()) return b;
+  if (b.empty()) return a;
+  return { min(a.x0, b.x0), min(a.y0, b.y0), max(a.x1, b.x1), max(a.y1, b.y1) };
+}
+static inline Rect clipR(Rect a, Rect b) {
+  return { max(a.x0, b.x0), max(a.y0, b.y0), min(a.x1, b.x1), min(a.y1, b.y1) };
+}
+static inline bool overlaps(Rect a, Rect b, int pad = 0) {
+  return a.x0 < b.x1 + pad && b.x0 < a.x1 + pad && a.y0 < b.y1 + pad && b.y0 < a.y1 + pad;
+}
 
 // ---------------- Colour helpers ----------------
 struct RGB { int16_t r, g, b; };
@@ -28,20 +48,36 @@ static inline RGB mixc(RGB a, RGB b, int t) {          // t: 0 = a, 256 = b
   return { (int16_t)(a.r + (((b.r - a.r) * t) >> 8)), (int16_t)(a.g + (((b.g - a.g) * t) >> 8)),
            (int16_t)(a.b + (((b.b - a.b) * t) >> 8)) };
 }
-static inline uint16_t blend565(uint16_t a, uint16_t b, int t) { return to565(mixc(from565(a), from565(b), t)); }
 static inline RGB scalec(RGB a, int t) { return { (int16_t)(a.r * t >> 8), (int16_t)(a.g * t >> 8), (int16_t)(a.b * t >> 8) }; }
 
-// UI palette
+// Fast 565 blend, a = 0..32
+static inline uint16_t blend565(uint16_t bg, uint16_t fg, int a) {
+  if (a <= 0) return bg;
+  if (a >= 32) return fg;
+  uint32_t b = (bg | ((uint32_t)bg << 16)) & 0x07E0F81F;
+  uint32_t f = (fg | ((uint32_t)fg << 16)) & 0x07E0F81F;
+  uint32_t r = ((((f - b) * a) >> 5) + b) & 0x07E0F81F;
+  return (uint16_t)(r | (r >> 16));
+}
+
+// ---------------- Palette ----------------
 const uint16_t C_BLACK = 0x0000, C_WHITE = 0xFFFF;
 const uint16_t C_BAR = 0xC618;                       // classic Mac grey
 const uint16_t C_DIM = 0x8C71;
 const uint16_t C_SOFT = 0xBDF7;
-const uint16_t C_RED = 0xD0C4;                       // Nothing-style red
+const uint16_t C_RED = 0xD0C4;                       // Nothing-style red (#D71921)
 const uint16_t C_AMBER = 0xFD20;
 const uint16_t C_GREEN = 0x2E8B;
 const uint16_t C_YELLOW = 0xFF00;
 const uint16_t C_CYAN = 0x5E9F;
 const uint16_t C_PINK = 0xFB56;
+const uint16_t C_PANEL = 0x0841;                     // the device face (#0A0A0C)
+const uint16_t C_PLATE = 0x10A3;                     // the eyes' face plate (#14161C)
+const uint16_t C_PLATE_EDGE = 0x2967;
+const uint16_t C_INK = 0x10A3;                       // text on the boarding pass
+const uint16_t C_PAPER = 0xF7BC;                     // boarding pass (#F2EFE6)
+const uint16_t C_PAPER_N = 0x2104;                   // boarding pass at night
+const uint16_t C_GREY = 0x8C51;
 
 // ---------------- Sinks ----------------
 struct Sink {
@@ -85,15 +121,17 @@ void serialShotRow(int y, const uint16_t *px) {     // "@S <y> <hex pixels>"
   feedLoopWDT();
 }
 
-// ---------------- Band renderer for text / static content ----------------
+// ---------------- Band canvas ----------------
 const int BAND_H = 36;
 GFXcanvas16 band(SCR_W, BAND_H);
 uint16_t lineBuf[SCR_W];
 
-// Draws into the band canvas using screen coordinates.
+// Draws into the band canvas using screen coordinates. Also does alpha blending.
 struct Pen {
   Adafruit_GFX &g;
   int oy;
+  uint16_t *buf() { return band.getBuffer(); }
+  bool inBand(int y) const { return y >= oy && y < oy + BAND_H; }
   void fill(int x, int y, int w, int h, uint16_t c) { g.fillRect(x, y - oy, w, h, c); }
   void rrect(int x, int y, int w, int h, int r, uint16_t c) { g.fillRoundRect(x, y - oy, w, h, r, c); }
   void frame(int x, int y, int w, int h, int r, uint16_t c) { g.drawRoundRect(x, y - oy, w, h, r, c); }
@@ -104,6 +142,21 @@ struct Pen {
   void ring(int x, int y, int r, uint16_t c) { g.drawCircle(x, y - oy, r, c); }
   void tri(int x0, int y0, int x1, int y1, int x2, int y2, uint16_t c) { g.fillTriangle(x0, y0 - oy, x1, y1 - oy, x2, y2 - oy, c); }
   void px(int x, int y, uint16_t c) { g.drawPixel(x, y - oy, c); }
+  // a = 0..32
+  void blend(int x, int y, uint16_t c, int a) {
+    int yy = y - oy;
+    if (x < 0 || x >= SCR_W || yy < 0 || yy >= BAND_H) return;
+    uint16_t &d = buf()[yy * SCR_W + x];
+    d = blend565(d, c, a);
+  }
+  // darken / tint a rectangle (glass panels)
+  void shade(int x, int y, int w, int h, uint16_t c, int a) {
+    int ya = max(y, oy), yb = min(y + h, oy + BAND_H), xa = max(0, x), xb = min(SCR_W, x + w);
+    for (int yy = ya; yy < yb; yy++) {
+      uint16_t *r = buf() + (yy - oy) * SCR_W;
+      for (int xx = xa; xx < xb; xx++) r[xx] = blend565(r[xx], c, a);
+    }
+  }
   void text(int x, int y, int s, uint16_t c, const char *t) {
     g.setTextSize(s); g.setTextColor(c); g.setCursor(x, y - oy); g.print(t);
   }
@@ -114,19 +167,10 @@ struct Pen {
     for (int r = 0; r < h; r++) {
       int yy = y + r - oy;
       if (yy < 0 || yy >= BAND_H) continue;
-      for (int c = 0; c < w; c++) g.drawPixel(x + c, yy, d[r * w + c]);
-    }
-  }
-  // image scaled down by 2 (2x2 average), dimmed by t (256 = normal)
-  void imageHalf(int x, int y, int w, int h, const uint16_t *d, int t) {
-    for (int r = 0; r < h / 2; r++) {
-      int yy = y + r - oy;
-      if (yy < 0 || yy >= BAND_H) continue;
-      for (int c = 0; c < w / 2; c++) {
-        RGB a = from565(d[(2 * r) * w + 2 * c]), b = from565(d[(2 * r) * w + 2 * c + 1]);
-        RGB e = from565(d[(2 * r + 1) * w + 2 * c]), f = from565(d[(2 * r + 1) * w + 2 * c + 1]);
-        RGB m = { (int16_t)((a.r + b.r + e.r + f.r) / 4), (int16_t)((a.g + b.g + e.g + f.g) / 4), (int16_t)((a.b + b.b + e.b + f.b) / 4) };
-        g.drawPixel(x + c, yy, to565(scalec(m, t)));
+      uint16_t *dst = buf() + yy * SCR_W;
+      for (int c = 0; c < w; c++) {
+        int xx = x + c;
+        if (xx >= 0 && xx < SCR_W) dst[xx] = d[r * w + c];
       }
     }
   }
@@ -155,3 +199,6 @@ static inline uint32_t hash32(uint32_t x) {
 }
 static inline float clampf(float v, float a, float b) { return v < a ? a : v > b ? b : v; }
 static inline float approach(float cur, float target, float k) { return cur + (target - cur) * k; }
+static inline float lerpf(float a, float b, float t) { return a + (b - a) * t; }
+static inline float easeInOut(float t) { t = clampf(t, 0, 1); return t * t * (3 - 2 * t); }
+static inline float easeOutBack(float t) { t = clampf(t, 0, 1); float c = 1.7f; t -= 1; return 1 + (c + 1) * t * t * t + c * t * t; }

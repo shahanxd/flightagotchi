@@ -10,9 +10,8 @@ const char *KIND_NAME[KIND_N] = { "aircraft", "light aircraft", "turboprop", "bu
                                   "mil transport" };
 const char *KIND_SHORT[KIND_N] = { "other", "light", "prop", "bizjet", "narrow", "wide", "jumbo", "super",
                                    "heli", "fighter", "mil" };
-const uint8_t KIND_SPRITE[KIND_N] = { SPR_ID_NARROW, SPR_ID_LIGHT, SPR_ID_TURBOPROP, SPR_ID_BIZJET, SPR_ID_NARROW,
-                                      SPR_ID_WIDE, SPR_ID_JUMBO, SPR_ID_SUPER, SPR_ID_HELI, SPR_ID_FIGHTER,
-                                      SPR_ID_MILTRANSPORT };
+const uint8_t KIND_CHIBI[KIND_N] = { CH_NARROW, CH_LIGHT, CH_TURBOPROP, CH_BIZJET, CH_NARROW,
+                                     CH_WIDE, CH_JUMBO, CH_SUPER, CH_HELI, CH_FIGHTER, CH_MILTRANSPORT };
 
 // ICAO type designators, space separated
 static const char *T_SUPER = " A388 A380 A225 ";
