@@ -1,0 +1,13 @@
+# Real-data path: injected planes with routes. Run: build/sim.exe tools/sim/scenes/real.txt build/sim_real
+time 08:10
+cmd sky 08:10 1 30 150 21
+wait 800
+plane IGO2145 6E2145 A20N 8600 250 200 5.5 0.8 DEL BOM 1800
+wait 2200
+shot real_pass_climb
+wait 20000
+shot real_overhead
+plane UAE511 EK511 B77W 31000 480 255 9 1.2 DXB DEL -1200 A5
+cmd tap 160 200
+wait 2500
+shot real_next_plane
