@@ -1,5 +1,5 @@
 /*
-  FLIGHTAGOTCHI - desk flight tracker with a mascot  (v0.9.0)
+  FLIGHTAGOTCHI - pixel-art desk flight tracker  (v0.10.0)
   ESP32 + 2.8" ILI9341 (with XPT2046 touch) + low-trigger buzzer + 2 buttons
 
   ---------------- WIRING ----------------
@@ -22,11 +22,11 @@
 
   ---------------- TOUCH ----------------
     First touch    : 3-point touch setup (calibration)
-    Tap  sky       : weather card          hold sky  : info page
-    Tap  eyes      : poke the mascot       hold eyes : demo flyover (for filming)
-    Tap  card      : next nearby plane     hold card : logbook
+    Tap  idle      : weather details       hold top half    : demo flyover (for filming)
+    Tap  intro     : skip to the details   hold bottom half : logbook
+    Tap  details   : next nearby plane
     Swipe left/right: pages (main, logbook, info). Any touch wakes the screen.
-    Serial (115200): type "help" for test commands (screenshot, moods, demo, sky).
+    Serial (115200): type "help" for test commands (screenshot, demo, sky, replay).
 
   ---------------- AUTOMATIC ----------------
     WiFi     : remembers up to 6 networks, joins the strongest known one, switches
@@ -1008,7 +1008,7 @@ void handleRestart() {
 }
 
 // ================================================================
-// Display, mascot, screens, buttons and touch (core 1) - see ui_*.h
+// Display, screens, buttons and touch (core 1) - see ui_app.h and px_*.h
 // ================================================================
 #include "ui_app.h"
 
@@ -1109,8 +1109,8 @@ void setup() {
   loadSavedLocation();
   logLoad();
   loadTouchCal();
-  buildSkyline();
-  buildDotMasks();
+  if (!pxBegin()) Serial.println("Not enough memory for the screen buffers!");
+  sceneBegin();
   memset(&shared, 0, sizeof shared);
   strlcpy(shared.loc, homeKnown ? locSource : "searching...", sizeof shared.loc);
   shared.netState = NET_CONNECTING;
@@ -1152,7 +1152,6 @@ void setup() {
 
   tft.fillScreen(C_BLACK);
   forceRedraw = true;
-  faceEvent(M_YAWN, 2200, millis());
   sndRaw(S_HELLO);
   enableLoopWDT();
 }
@@ -1200,11 +1199,9 @@ void loop() {
 
   // WiFi setup portal page
   if (view.netState == NET_PORTAL) {
-    if (shownNet != NET_PORTAL || toastUntil > now) {
-      renderBands(tftSink, 0, MENU_H, drawMenuBar, C_BAR);
-      if (shownNet != NET_PORTAL) renderBands(tftSink, PAGE_Y, PAGE_H, drawPortalPage);
-      shownNet = NET_PORTAL;
-    }
+    if (shownNet != NET_PORTAL) forceRedraw = true;
+    shownNet = NET_PORTAL;
+    portalFrame(now);
     delay(20);
     return;
   }

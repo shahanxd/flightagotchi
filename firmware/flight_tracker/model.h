@@ -2,7 +2,7 @@
 // (tools/sim): pins, settings, plane / route types and the geometry helpers.
 #pragma once
 
-#define FW_VERSION "0.9.0"
+#define FW_VERSION "0.10.0"
 #define HOSTNAME   "skywatch"
 
 // ---------------- Pins ----------------

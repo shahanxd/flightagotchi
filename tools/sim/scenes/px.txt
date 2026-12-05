@@ -1,0 +1,60 @@
+# The pixel UI, moment by moment. Run: build/sim.exe tools/sim/scenes/px.txt build/px_out
+seedlog
+time 18:12
+cmd sky 18:12 0 30 162 28
+wait 600
+shot idle_dusk
+cmd demo narrow IGO
+wait 150
+shot b1_wipe
+wait 450
+shot b2_enter
+wait 600
+shot b3_glint
+wait 700
+shot b4_hold
+wait 650
+shot b5_exit
+wait 400
+shot b6_wipe
+wait 2500
+shot details_dusk
+wait 4000
+shot details_pop
+cmd sky 12:30 1 50 90 31
+time 12:30
+cmd demo super UAE
+wait 4200
+shot details_day
+cmd sky 22:40 0 10 60 19
+time 22:40
+cmd demo wide AIC
+wait 4200
+shot details_night
+wait 12000
+wait 1500
+shot idle_night
+cmd sky 06:10 0 20 60 22
+time 06:10
+wait 600
+shot idle_dawn
+cmd sky 13:00 63 95 80 22
+time 13:00
+wait 600
+shot idle_rain
+cmd sky 08:00 45 60 240 18
+time 08:00
+wait 600
+shot idle_fog
+cmd page log
+wait 300
+shot page_log
+cmd page info
+wait 300
+shot page_info
+cmd page main
+cmd sky 17:20 0 40 120 30
+time 17:20
+cmd demo heli
+wait 1500
+shot details_heli

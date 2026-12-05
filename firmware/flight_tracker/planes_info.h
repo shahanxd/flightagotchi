@@ -1,6 +1,6 @@
 // planes_info.h - what kind of aircraft is it, and whose is it?
 #pragma once
-#include "assets.h"
+#include "px_assets.h"
 
 enum Kind { K_UNKNOWN, K_LIGHT, K_TURBOPROP, K_BIZJET, K_NARROW, K_WIDE, K_JUMBO, K_SUPER,
             K_HELI, K_FIGHTER, K_MILTRANS, KIND_N };
@@ -10,8 +10,9 @@ const char *KIND_NAME[KIND_N] = { "aircraft", "light aircraft", "turboprop", "bu
                                   "mil transport" };
 const char *KIND_SHORT[KIND_N] = { "other", "light", "prop", "bizjet", "narrow", "wide", "jumbo", "super",
                                    "heli", "fighter", "mil" };
-const uint8_t KIND_CHIBI[KIND_N] = { CH_NARROW, CH_LIGHT, CH_TURBOPROP, CH_BIZJET, CH_NARROW,
-                                     CH_WIDE, CH_JUMBO, CH_SUPER, CH_HELI, CH_FIGHTER, CH_MILTRANSPORT };
+// which 3D model to show (-1: none, helicopters are drawn by hand)
+const int8_t KIND_FAM[KIND_N] = { FAM_NARROW, FAM_TURBOPROP, FAM_TURBOPROP, FAM_BIZJET, FAM_NARROW,
+                                  FAM_WIDE, FAM_JUMBO, FAM_SUPER, -1, FAM_BIZJET, FAM_WIDE };
 
 // ICAO type designators, space separated
 static const char *T_SUPER = " A388 A380 A225 ";

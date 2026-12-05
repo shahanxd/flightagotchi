@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.10.0: pixel art
+- New look: modern pixel art, painted on a 160x120 grid shown at 2x, with dithered gradients, cel-shaded 3D and hand-picked palettes. No menu bar and no eyes.
+- Idle is a rooftop over the city. Seven moods (night, pre-dawn, sunrise, day, golden hour, dusk, blue hour) blend by the real sunrise and sunset. Weather adds clouds, rain, storms, snow, fog and smog. The moon shows its phase, windows light up at night, and string lights glow on the roof.
+- A B-roll for each plane: it swoops in big over a bright sky, holds, and zooms off. Then the airline band slides in. A tap skips it.
+- A details screen written over the scene: airline, flight, route, progress, landing time, altitude, speed, distance and aircraft. A small side view of the plane crosses along its real pass.
+- Six 3D aircraft families, coloured on the device per airline and time of day. Helicopters get a hand-drawn one.
+- Pixel-exact text from Pixelify Sans (OFL), with a few letters redrawn for legibility.
+- Only changed rows are sent to the display. Raise the display clock to 20-27 MHz for a smooth B-roll.
+- Tag `reel/boarding-pass` keeps the 0.9 design.
+
 ## 0.9.0: the mascot boards the plane
 - New UI: a living sky above, the eyes or a boarding pass below. When a plane comes, the eyes' face plate flies up and docks into a chibi plane-mascot in the airline's colours. The pass prints top-down, with flipping codes. When it leaves, everything reverses.
 - Real airline logos (66 airlines) on the boarding pass and in the logbook.

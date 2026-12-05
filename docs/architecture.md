@@ -94,9 +94,9 @@ Flight numbers get reused for other legs, so a looked-up route is checked before
 | Left button | next plane | 2 s: standby |
 | Right button | sound on/off | 2 s: info page, 8 s: Wi-Fi setup |
 | Both buttons | | 10 s: factory reset |
-| Touch: sky | weather card | 1.2 s: info page |
-| Touch: eyes | poke the mascot | 1.2 s: demo flyover |
-| Touch: card | next plane | 1.2 s: logbook |
+| Touch: idle | weather details | 1.2 s, top half: demo flyover; bottom half: logbook |
+| Touch: intro | skip to the details | |
+| Touch: details | next plane | same as idle |
 | Touch: swipe | pages (main, logbook, info) | |
 
 The touch panel is read directly over SPI (XPT2046, 2 MHz). The IRQ pin is checked first, so the bus is
@@ -104,36 +104,38 @@ only used while the screen is pressed.
 
 ## Rendering (core 1)
 
-The main screen is a small 2D scene (`ui_scene.h`). Each frame, only the rectangles that changed are re-rendered:
-- the plane, its tag and contrail;
-- the eyes, particles, and flipping text;
-- one strip of sky, as clouds drift;
-- the live numbers, once a second.
+Everything is painted into a 160x120 RGB565 art buffer (38 KB, allocated at boot) and shown at 2x.
+Small text, thin rules and dots are not painted into the art. They are kept as a short list of
+"screen ops" and drawn at full 320x240 resolution on top, so they stay sharp.
 
-For each rectangle, rows are built in a 320x36 band buffer. The layers are composited with alpha in this order:
-1. sky pixels (computed, `ui_sky.h`) or the panel colour;
-2. sky overlays (the glass clock, the weather card);
-3. the plane mascot, with its eyes in the visor;
-4. the plane tag;
-5. panel content (the face plate or the boarding pass);
-6. the eyes in flight;
-7. particles.
+Each frame:
+1. the current screen paints its art (sky gradient, clouds, skyline, sprites, text on the art grid)
+   and adds its screen ops;
+2. `pxPresent` composes the screen in 16-row strips: each art row is doubled, then the ops that
+   touch the strip are drawn over it;
+3. a hash of each art row is compared with the last frame, and only strips that changed are sent
+   to the display. A still scene costs almost nothing.
 
-The finished band is streamed to the display. Nothing flickers, and moving things only cost their own area.
+Wipes paint two screens into the same buffer. Each art row is clipped to one side of a slanted
+edge, and each op carries the layer it belongs to.
+
+Planes are stored as material + light level per pixel, run-length encoded per row. `buildLivery`
+turns them into colours at run time, from the airline colour, the sky's light and the time of day.
 
 | Piece | File |
 |---|---|
-| layout, colours, sinks, band canvas, blending | `ui_core.h` |
-| dot-matrix text, plane mascot layer, eyes flight, particles, dirty rectangles, `renderScene` | `ui_scene.h` |
-| what is drawn where (menu, clock, weather card, tag, face plate, boarding pass, pages) | `ui_screens.h` |
-| the eyes (expressions, easing, blinking, anti-aliased sampling at any size) | `ui_face.h` |
-| sky colours, weather, sun, moon, skyline, contrail | `ui_sky.h` |
-| plane choice, choreography (lift, print, track, unprint, drop), moods, touch, buttons, serial | `ui_app.h` |
+| screen size, colours, sinks, easing | `ui_core.h` |
+| art buffer, primitives, dithering, text, sprites, liveries, wipes, `pxPresent` | `px.h` |
+| moods and palettes, weather, clouds, skyline, rooftop, the B-roll sky | `px_scene.h` |
+| idle, B-roll, details, pages, toasts | `px_screens.h` |
+| plane choice, choreography, touch, buttons, serial | `ui_app.h` |
 | aircraft kinds, airlines | `planes_info.h` |
 | data model and geometry, shared with the simulator | `model.h` |
-| generated art (mascots, logos, font) | `assets.h` |
+| generated art (fonts, plane sprites, logos) | `px_assets.h` |
 
-The choreography is a small state machine: `PH_IDLE → PH_LIFT` (eyes fly into the plane) `→ PH_PRINT` (pass reveal) `→ PH_TRACK → PH_UNPRINT → PH_DROP` (eyes fly home). A switch to another plane goes back to `PH_PRINT`.
+The choreography is a small state machine: `PH_IDLE → PH_BROLL` (wipe, swoop, hold, zoom off, band)
+`→ PH_DETAILS → PH_OUT` (wipe back to idle). A tap during the intro goes through `PH_SKIP`.
+Helicopters go straight to the details. A switch to another plane wipes from the old details.
 
 ## Desktop simulator
 

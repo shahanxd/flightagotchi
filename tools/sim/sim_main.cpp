@@ -193,8 +193,8 @@ int main(int argc, char **argv) {
   homeLat = 28.6f; homeLon = 77.2f;
   logLoad();
   tcal.magic = TCAL_MAGIC;                         // pretend touch is calibrated
-  buildSkyline();
-  buildDotMasks();
+  pxBegin();
+  sceneBegin();
   startDisplay();
   forceRedraw = true;
   FILE *f = fopen(argv[1], "r");

@@ -1,0 +1,6 @@
+# The arrival of a plane, recorded for a GIF. Run: build/sim.exe tools/sim/scenes/px_arrival.txt build/arr_out
+time 18:12
+cmd sky 18:12 0 30 162 28
+wait 600
+cmd demo narrow IGO
+rec arrival 5200 66
