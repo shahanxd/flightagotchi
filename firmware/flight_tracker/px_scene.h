@@ -168,7 +168,7 @@ void computeMood() {
 // ================================================================
 // Clouds: pixel cumulus in four tones, built once
 // ================================================================
-struct CloudShape { uint8_t W, H, cx, cy; uint8_t *tone; };   // tone 0 rim .. 3 deep shade, 255 empty
+struct CloudShape { uint8_t W, H, cx, cy; uint8_t *tone; };   // 4 bits a pixel: 0 rim .. 3 deep shade, 4 empty
 CloudShape cshape[5];
 struct CloudDef { uint8_t x, y, w, h, speed; };
 static const CloudDef BCLOUDS[5] = { { 20, 24, 50, 10, 70 }, { 110, 14, 36, 7, 50 }, { 150, 62, 60, 12, 110 },
@@ -184,10 +184,9 @@ void makeCloud(CloudShape &c, int w, int h, uint32_t seed) {
   c.cy = (int)(1.35f * h) + 2;
   c.H = c.cy + (int)(0.45f * h) + 3;
   c.cx = c.W / 2;
-  c.tone = (uint8_t *)malloc(c.W * c.H);
-  if (!c.tone) return;
-  static uint8_t M[100 * 34];
-  memset(M, 0, sizeof M);
+  c.tone = (uint8_t *)malloc((c.W * c.H + 1) / 2);
+  uint8_t *M = (uint8_t *)calloc(c.W * c.H, 1);      // shape mask, only while building
+  if (!c.tone || !M) { free(c.tone); free(M); c.tone = nullptr; return; }
   float bx[4], by = c.cy - 0.2f * h, br[4];
   for (int k = 0; k < 4; k++) {
     bx[k] = c.cx - w * 0.32f + w * 0.64f * k / 3 + rndf(-2, 2);
@@ -210,15 +209,17 @@ void makeCloud(CloudShape &c, int w, int h, uint32_t seed) {
   int sh = max(2, (int)(h * 0.28f));
   for (int y = 0; y < c.H; y++)
     for (int x = 0; x < c.W; x++) {
-      uint8_t t = 255;
+      uint8_t t = 4;
       if (m(x, y)) {
         t = 1;
         if (!m(x, y + sh)) t = 2;
         if (!m(x, y + 1)) t = 3;
         if (!m(x, y - 1)) t = 0;
       }
-      c.tone[y * c.W + x] = t;
+      int i = y * c.W + x;
+      if (i & 1) c.tone[i >> 1] |= t << 4; else c.tone[i >> 1] = t;
     }
+  free(M);
 }
 
 void drawCloud(const CloudShape &c, int cx, int cy, const uint16_t pal[4]) {
@@ -226,7 +227,8 @@ void drawCloud(const CloudShape &c, int cx, int cy, const uint16_t pal[4]) {
   int x0 = cx - c.cx, y0 = cy - c.cy;
   for (int y = 0; y < c.H; y++)
     for (int x = 0; x < c.W; x++) {
-      uint8_t t = c.tone[y * c.W + x];
+      int i = y * c.W + x;
+      uint8_t t = (c.tone[i >> 1] >> ((i & 1) * 4)) & 15;
       if (t < 4) P(x0 + x, y0 + y, pal[t]);
     }
 }

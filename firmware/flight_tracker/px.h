@@ -171,17 +171,19 @@ void atext(const PxFont &f, int x, int y, const char *s, uint16_t col, int32_t s
 }
 // only the outline of the letters, blended (a 0..32)
 void atextOutline(const PxFont &f, int x, int y, const char *s, uint16_t col, int a, int align = 0) {
-  static uint8_t m[AW + 8][32];
+  static uint32_t m[AW + 8];                          // one bit per row, one word per column
   x = alignX(f, x, s, align);
   int top = y - f.ascent - 2;
   memset(m, 0, sizeof m);
   glyphRun(f, x, y, s, [&](int px, int py) {
     int mx = px - x + 2, my = py - top;
-    if (mx >= 0 && mx < AW + 8 && my >= 0 && my < 32) m[mx][my] = 1;
+    if (mx >= 0 && mx < AW + 8 && my >= 0 && my < 32) m[mx] |= 1u << my;
   });
-  for (int mx = 1; mx < AW + 7; mx++)
+  for (int mx = 1; mx < AW + 7; mx++) {
+    uint32_t edge = (m[mx - 1] | m[mx + 1] | (m[mx] << 1) | (m[mx] >> 1)) & ~m[mx];
     for (int my = 1; my < 31; my++)
-      if (!m[mx][my] && (m[mx - 1][my] | m[mx + 1][my] | m[mx][my - 1] | m[mx][my + 1])) PB(x + mx - 2, top + my, col, a);
+      if (edge >> my & 1) PB(x + mx - 2, top + my, col, a);
+  }
 }
 
 // ================================================================
@@ -324,7 +326,7 @@ void logo12(int x, int y, const uint16_t *px) {
 // ================================================================
 // Putting the screen together
 // ================================================================
-const int STRIP = 16;
+const int STRIP = 4;                 // rows per strip; small to leave heap for HTTPS
 uint16_t *stripBuf = nullptr;
 uint32_t rowHash[AH];
 bool hashValid = false;

@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.10.1
+- Fix: weather and planes failed to load (HTTPS ran out of memory). The UI now uses about 20 KB less RAM: a smaller display strip, packed cloud shapes and a bit-mask for outlined text. It looks exactly the same.
+- Failed requests now log the TLS error and free memory.
+
 ## 0.10.0: pixel art
 - New look: modern pixel art, painted on a 160x120 grid shown at 2x, with dithered gradients, cel-shaded 3D and hand-picked palettes. No menu bar and no eyes.
 - Idle is a rooftop over the city. Seven moods (night, pre-dawn, sunrise, day, golden hour, dusk, blue hour) blend by the real sunrise and sunset. Weather adds clouds, rain, storms, snow, fog and smog. The moon shows its phase, windows light up at night, and string lights glow on the roof.

@@ -1,5 +1,5 @@
 /*
-  FLIGHTAGOTCHI - pixel-art desk flight tracker  (v0.10.0)
+  FLIGHTAGOTCHI - pixel-art desk flight tracker  (v0.10.1)
   ESP32 + 2.8" ILI9341 (with XPT2046 touch) + low-trigger buzzer + 2 buttons
 
   ---------------- WIRING ----------------
@@ -281,6 +281,11 @@ bool httpGet(const char *url, String &body, int &code) {
   http.setUserAgent("SkywatchDesk/" FW_VERSION " (ESP32 hobby project)");
   if (!http.begin(client, url)) { code = -1; return false; }
   code = http.GET();
+  if (code < 0) {
+    char err[100] = "";
+    int e = client.lastError(err, sizeof err);
+    Serial.printf("TLS error %d: %s (heap %u, largest block %u)\n", e, err, ESP.getFreeHeap(), ESP.getMaxAllocHeap());
+  }
   if (code == 200) body = http.getString();
   http.end();
   return code == 200;
