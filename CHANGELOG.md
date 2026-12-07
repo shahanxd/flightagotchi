@@ -1,5 +1,8 @@
 # Changelog
 
+## 0.10.2
+- Fix: the board restarted every few minutes, which looked like Wi-Fi reconnecting. The network watchdog could read a heartbeat newer than its own clock and wrap around to "stuck for 49 days".
+
 ## 0.10.1
 - Fix: weather and planes failed to load (HTTPS ran out of memory). The UI now uses about 20 KB less RAM: a smaller display strip, packed cloud shapes and a bit-mask for outlined text. It looks exactly the same.
 - Failed requests now log the TLS error and free memory.
