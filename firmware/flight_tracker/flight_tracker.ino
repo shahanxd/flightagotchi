@@ -1,5 +1,5 @@
 /*
-  FLIGHTAGOTCHI - pixel-art desk flight tracker  (v0.10.2)
+  FLIGHTAGOTCHI - pixel-art desk flight tracker  (v0.10.3)
   ESP32 + 2.8" ILI9341 (with XPT2046 touch) + low-trigger buzzer + 2 buttons
 
   ---------------- WIRING ----------------

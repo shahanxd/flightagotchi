@@ -387,6 +387,10 @@ void pxInvalidate() { hashValid = false; }
 
 // Sends the changed rows to the display
 void pxPresent() {
+  // One strip is re-sent every frame even if unchanged, so a pixel garbled on the wires heals
+  // within a couple of seconds instead of staying until the next full repaint.
+  static int healY = 0;
+  healY = (healY + STRIP) % SCR_H;
   for (int sy0 = 0; sy0 < SCR_H; sy0 += STRIP) {
     composeStrip(sy0);
     int run = -1;
@@ -397,7 +401,7 @@ void pxPresent() {
         uint32_t h = 2166136261u;
         for (int i = 0; i < SCR_W; i++) h = (h ^ w[i]) * 16777619u;
         int ar = sy0 / 2 + r;
-        changed = !hashValid || h != rowHash[ar];
+        changed = !hashValid || h != rowHash[ar] || sy0 == healY;
         rowHash[ar] = h;
       }
       if (changed && run < 0) run = r;

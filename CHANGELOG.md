@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.10.3
+- Fix: the screen could look garbled. Only changed rows were sent, so pixels scrambled on the wires stayed wrong until the 10-minute display reset. Four rows are now re-sent every frame, so glitches heal within about 2 s.
+- `stat` shows the display speed.
+
 ## 0.10.2
 - Fix: the board restarted every few minutes, which looked like Wi-Fi reconnecting. The network watchdog could read a heartbeat newer than its own clock and wrap around to "stuck for 49 days".
 
