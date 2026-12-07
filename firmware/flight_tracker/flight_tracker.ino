@@ -1,5 +1,5 @@
 /*
-  FLIGHTAGOTCHI - pixel-art desk flight tracker  (v0.10.1)
+  FLIGHTAGOTCHI - pixel-art desk flight tracker  (v0.10.2)
   ESP32 + 2.8" ILI9341 (with XPT2046 touch) + low-trigger buzzer + 2 buttons
 
   ---------------- WIRING ----------------
@@ -1174,7 +1174,10 @@ void loop() {
   logTick(now);
 
   // Watchdog for the network task
-  if (now - netHeartbeat > 180000) { Serial.println("Network task stuck - restarting"); delay(200); ESP.restart(); }
+  // The net task (other core) can stamp a heartbeat newer than `now`; a signed difference keeps
+  // that from wrapping around to "stuck for 49 days".
+  int32_t netQuiet = (int32_t)(millis() - netHeartbeat);
+  if (netQuiet > 180000) { Serial.printf("Network task stuck for %d s - restarting\n", netQuiet / 1000); delay(200); ESP.restart(); }
   // Daily fresh start at 4 am (if running > 20 h)
   if (now > 20UL * 3600 * 1000 && localHour() == 4) { if (lgDirty) logSave(); Serial.println("Daily restart"); delay(200); ESP.restart(); }
 
