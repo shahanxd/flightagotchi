@@ -1,15 +1,15 @@
 # flightagotchi
 
-A desk gadget that tells you which plane is flying over you right now. An ESP32 and a
-2.8" screen in a little case, drawn in modern pixel art.
+a little desk thing that tells you which plane is flying over you right now. it's an ESP32 and a
+2.8" screen in a case, and everything on it is pixel art.
 
-- **A living rooftop scene.** The sky, light and weather are the real ones outside: sunrise and
-  sunset colours, clouds, rain, storms, fog and smog, the sun, the moon's phase, lit windows at night.
-- **A B-roll for every plane.** When one comes near, it swoops across a bright sky like an airline
-  advert, too big to fit on screen. It holds for a moment, then zooms off, and the airline's band slides in.
-- **Then everything about it.** Airline and logo, flight, route and progress, landing time,
-  altitude, speed, distance and aircraft, all written over the scene. A small side view of the
-  plane crosses the sky along its real pass.
+- **the idle screen is a rooftop** with the actual sky outside: sunrise and sunset colours, clouds, rain,
+  storms, fog, smog, the sun, the moon's real phase, windows lighting up at night.
+- **every plane gets a b-roll.** when one comes close it swoops across a bright sky like an airline ad,
+  way too big for the screen, holds for a second, zooms off, and the airline's band slides in.
+- **then all the details.** airline and logo, flight number, route and progress, landing time, altitude,
+  speed, distance and aircraft type, written over the scene. a tiny side view of the plane crosses the sky
+  along its real path.
 
 ![arrival](docs/designs/screens/arrival.gif)
 
@@ -18,8 +18,8 @@ A desk gadget that tells you which plane is flying over you right now. An ESP32 
 | ![](docs/designs/screens/idle_dusk.png) | ![](docs/designs/screens/broll_hold.png) | ![](docs/designs/screens/details_dusk.png) |
 | ![](docs/designs/screens/idle_night.png) | ![](docs/designs/screens/details_day.png) | ![](docs/designs/screens/idle_rain.png) |
 
-Live data comes from free public ADS-B feeds. There are no API keys, no SD card and
-no app to install. Once it's sealed in the case it configures, updates and repairs itself.
+live data comes from free public ADS-B feeds, so no API keys, no SD card, no app. once it's sealed in the
+case it sets itself up, updates itself and restarts itself when something goes weird.
 
 ## Features
 
@@ -81,7 +81,7 @@ docs/
 CHANGELOG.md
 ```
 
-## Earlier designs (for the build video)
+## older designs (kept for the build video)
 
 | Tag | What |
 |---|---|
