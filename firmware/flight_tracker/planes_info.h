@@ -10,9 +10,9 @@ const char *KIND_NAME[KIND_N] = { "aircraft", "light aircraft", "turboprop", "bu
                                   "mil transport" };
 const char *KIND_SHORT[KIND_N] = { "other", "light", "prop", "bizjet", "narrow", "wide", "jumbo", "super",
                                    "heli", "fighter", "mil" };
-// which 3D model to show (-1: none, helicopters are drawn by hand)
-const int8_t KIND_FAM[KIND_N] = { FAM_NARROW, FAM_TURBOPROP, FAM_TURBOPROP, FAM_BIZJET, FAM_NARROW,
-                                  FAM_WIDE, FAM_JUMBO, FAM_SUPER, -1, FAM_BIZJET, FAM_WIDE };
+// which 3D model to show (-1: none; then a small hand-drawn helicopter stands in)
+const int8_t KIND_FAM[KIND_N] = { FAM_NARROW, FAM_LIGHT, FAM_TURBOPROP, FAM_BIZJET, FAM_NARROW,
+                                  FAM_WIDE, FAM_JUMBO, FAM_SUPER, FAM_HELI, FAM_FIGHTER, FAM_MILTRANS };
 
 // ICAO type designators, space separated
 static const char *T_SUPER = " A388 A380 A225 ";
@@ -40,7 +40,7 @@ static const char *T_HELI =
   "ALH UH1 H60 CH47 H47 AH64 H64 KA62 LCH ";
 static const char *T_FIGHTER =
   " SU30 SU27 SU35 MG29 MG21 MIR2 RFAL JAGR TJAS LCA F16 F15 F18 F35 EUFI HAWK HAWK MB39 ";
-static const char *T_MILTRANS = " C17 C130 C30J IL76 IL78 A400 AN32 C295 P8 E3TF E3CF K35R KC10 A33M ";
+static const char *T_MILTRANS = " C17 C130 C30J IL76 IL78 A400 AN32 AN12 C295 C27J P8 E3TF E3CF K35R E6 KC10 A33M KC46 ";
 
 static const char *CARGO_PREFIX =
   " FDX UPS GTI CKS CLX BCS DHK DAE AHK BDA ABW GEC BOX MPH SQC CAO CKK AZQ ICV TAY NCA CLU LCO QJE MSX "
@@ -115,4 +115,19 @@ uint16_t prefixColour(const char *pre) {
   uint32_t h = hash32((pre[0] << 16) | (pre[1] << 8) | pre[2]);
   static const uint16_t pal[] = { 0x1A9F, 0xC8A4, 0x2C4A, 0x8A1F, 0xD3A0, 0x0517, 0x7A0F, 0x4208 };
   return pal[h % 8];
+}
+
+// Which 3D model to show for a plane (-1: none). Military transports come in three shapes:
+// propellers (C-130, An-32), high-wing jets (C-17, IL-76) and airliner conversions (P-8, KC-10).
+static const char *T_MIL_PROP = " C130 C30J A400 AN32 AN12 C295 C27J ";
+static const char *T_MIL_NARROW = " P8 E3TF E3CF K35R E6 ";
+static const char *T_MIL_WIDE = " KC10 A33M KC46 ";
+int familyOf(int kind, const char *type) {
+  if (kind == K_MILTRANS) {
+    if (inList(type, T_MIL_PROP)) return FAM_MILTRANS;
+    if (inList(type, T_MIL_NARROW)) return FAM_NARROW;
+    if (inList(type, T_MIL_WIDE)) return FAM_WIDE;
+    return FAM_MILJET;
+  }
+  return KIND_FAM[kind];
 }

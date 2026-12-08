@@ -1,0 +1,32 @@
+# Every aircraft family in the B-roll and on the details screen. Run: build/sim.exe tools/sim/scenes/px_kinds.txt build/kinds_out
+time 12:30
+cmd sky 12:30 1 30 90 28
+wait 600
+cmd demo heli
+wait 1900
+shot heli_broll
+wait 2400
+shot heli_details
+cmd demo light
+wait 1900
+shot light_broll
+wait 2400
+shot light_details
+cmd demo fighter
+wait 1900
+shot fighter_broll
+wait 2400
+shot fighter_details
+cmd demo mil
+wait 1900
+shot mil_broll
+wait 2400
+shot mil_details
+cmd demo wide UPS 1
+wait 1900
+shot ups_broll
+wait 2400
+shot ups_details
+cmd demo narrow DHK 1
+wait 6000
+shot dhl_details

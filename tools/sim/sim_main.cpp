@@ -132,6 +132,7 @@ volatile bool standby = false, portalRequest = false, portalCancel = false, port
 bool needAuth() { return false; }
 void factoryReset() {}
 void saveSettings() {}
+volatile bool displaySpeedChanged = false;
 // Fake route database for injected planes
 struct SimApt { const char *code, *city; float lat, lon; };
 static const SimApt SIM_APTS[] = {

@@ -373,7 +373,7 @@ void startIntro(uint32_t now, int from) {
   introFrom = from;
   strlcpy(shownHex, fo.p.hex, sizeof shownHex);
   phaseT0 = now;
-  if (KIND_FAM[fo.kind] < 0) { phase = PH_SKIP; return; }      // no 3D model: straight to the details
+  if (familyOf(fo.kind, fo.p.type) < 0) { phase = PH_SKIP; return; }      // no 3D model: straight to the details
   phase = PH_BROLL;
   if (fo.demo) sfx(S_DOCK); else play(S_DOCK);
 }
@@ -856,8 +856,12 @@ void runCommand(char *cmd, uint32_t now) {
     for (auto &e : S) if (!strcmp(e.n, arg)) sndRaw(e.t);
   }
   else if (!strcmp(cmd, "stat")) Serial.printf("@STAT fps %.1f heap %u min %u largest %u phase %d spi %d MHz\n", uiFps, ESP.getFreeHeap(), ESP.getMinFreeHeap(), ESP.getMaxAllocHeap(), phase, cfg.spiMHz);
+  else if (!strcmp(cmd, "spi")) {
+    if (arg && *arg) { cfg.spiMHz = constrain(atoi(arg), 8, 40); saveSettings(); displaySpeedChanged = true; }
+    Serial.printf("Display speed %d MHz (saved; 10 = safe with jumper wires)\n", cfg.spiMHz);
+  }
   else if (!strcmp(cmd, "noportal")) { portalSuppressed = true; portalCancel = true; Serial.println("WiFi setup portal off until restart"); }
-  else Serial.println("commands: shot | demo [kind icao cargo] | replay | pop | sky hh:mm code cloud aqi temp | sky off | sound <name> | tap x y | hold x y | swipe l|r | page main|log|info|cal | wx | toast <text> | stat | noportal");
+  else Serial.println("commands: shot | demo [kind icao cargo] | replay | pop | sky hh:mm code cloud aqi temp | sky off | sound <name> | tap x y | hold x y | swipe l|r | page main|log|info|cal | wx | toast <text> | stat | spi [MHz] | noportal");
 }
 
 void handleSerial(uint32_t now) {

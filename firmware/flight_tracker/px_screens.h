@@ -181,7 +181,7 @@ void screenBroll(uint32_t now, float t) {
     int a = (int)(14 * clampf((t - 0.6f) / 0.4f, 0, 1));
     atextOutline(FONT_AXL, (300 - (int)(40 * t)) / 2, 64, ct.flight, 0xFFFF, a, 1);
   }
-  int fam = KIND_FAM[fo.kind];
+  int fam = familyOf(fo.kind, fo.p.type);
   int x = 0, y = 0, sc = 256;
   if (fam >= 0 && t >= 0.25f) {
     liveryBroll();
@@ -255,7 +255,7 @@ void screenDetails(uint32_t now) {
     float u = (now - popT0) / 1500.0f;
     sc = 256 + (int)(70 * (u < 0.3f ? easeOutBack(u / 0.3f) : 1 - easeInOut((u - 0.3f) / 0.7f)));
   }
-  int fam = KIND_FAM[fo.kind];
+  int fam = familyOf(fo.kind, fo.p.type);
   int cx = X(px + 2);
   if (fam >= 0) {
     liveryScene();

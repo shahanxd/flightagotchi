@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.11.0
+- Five new 3D models: a light aircraft, a fighter, a helicopter, and two military transports (four propellers like the C-130, or four jets like the C-17). Helicopters now get the B-roll too.
+- Military airliner conversions (P-8, KC-10, A330 MRTT) use the narrowbody or widebody.
+- Real logos for UPS and DHL.
+- Serial `spi <MHz>` sets the display speed without the web page.
+
 ## 0.10.3
 - Fix: the screen could look garbled. Only changed rows were sent, so pixels scrambled on the wires stayed wrong until the 10-minute display reset. Four rows are now re-sent every frame, so glitches heal within about 2 s.
 - `stat` shows the display speed.

@@ -129,13 +129,13 @@ turns them into colours at run time, from the airline colour, the sky's light an
 | moods and palettes, weather, clouds, skyline, rooftop, the B-roll sky | `px_scene.h` |
 | idle, B-roll, details, pages, toasts | `px_screens.h` |
 | plane choice, choreography, touch, buttons, serial | `ui_app.h` |
-| aircraft kinds, airlines | `planes_info.h` |
+| aircraft kinds, which 3D model each one uses (`familyOf`), airlines | `planes_info.h` |
 | data model and geometry, shared with the simulator | `model.h` |
 | generated art (fonts, plane sprites, logos) | `px_assets.h` |
 
 The choreography is a small state machine: `PH_IDLE → PH_BROLL` (wipe, swoop, hold, zoom off, band)
 `→ PH_DETAILS → PH_OUT` (wipe back to idle). A tap during the intro goes through `PH_SKIP`.
-Helicopters go straight to the details. A switch to another plane wipes from the old details.
+A switch to another plane wipes from the old details.
 
 ## Desktop simulator
 

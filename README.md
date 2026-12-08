@@ -25,7 +25,7 @@ case it sets itself up, updates itself and restarts itself when something goes w
 
 - **Pixel art that follows the day.** Seven palettes (night to blue hour) blend by the real
   sunrise and sunset, and the weather from Open-Meteo changes the scene. See [docs/ui.md](docs/ui.md).
-- **3D planes, coloured live.** Six aircraft families, cel-shaded and painted in the airline's
+- **3D planes, coloured live.** Eleven aircraft models (airliners, props, bizjets, a Cessna, a fighter, military transports and a helicopter), cel-shaded and painted in the airline's
   colours and the sky's light, with lit windows at night.
 - **Real airline logos** (69 airlines) on the details screen and in the logbook.
 - **Touch.** Tap for weather or the next plane, skip the intro, hold for a demo flyover, swipe pages.
@@ -114,6 +114,7 @@ arduino-cli upload  --fqbn esp32:esp32:esp32:PartitionScheme=min_spiffs -p COM3 
 ```
 powershell -File tools/sim/build.ps1                      # needs g++ (e.g. WinLibs) and Adafruit GFX
 build/sim.exe tools/sim/scenes/px.txt build/sim_out
+build/sim.exe tools/sim/scenes/px_kinds.txt build/kinds_out   # every aircraft model
 python tools/sim/render.py build/sim_out build/sim_png    # PNGs and GIFs
 ```
 

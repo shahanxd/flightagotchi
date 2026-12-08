@@ -15,12 +15,10 @@ written over the scene. See [ui.md](ui.md).
 
 ## Next
 
-- Flash 0.10 and tune it on the real screen (colours, timings, tap zones).
-- Try a faster display clock (20-27 MHz) once the case wiring is final.
+- Wire the touch panel and buttons, then test tap, hold and swipe on the device.
+- Try a faster display clock (20-27 MHz) once the case wiring is final: serial `spi 20`, or the web page.
 - Case: pick one of the five concepts, then make a 3D-printable model.
-- Logos for UPS and DHL (PNG drop-in).
 
 ## Later
 
 - Reel / build video (progress tags: `reel/original-ui`, `reel/mascot-v1`, `reel/info-first`, `reel/boarding-pass`).
-- 3D models for helicopters, fighters and light aircraft.

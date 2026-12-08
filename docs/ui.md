@@ -76,13 +76,18 @@ The weather changes the scene on top of that:
 
 ## The planes
 
-Six aircraft families are modelled in 3D (`tools/plane3d.py`):
+Eleven aircraft are modelled in 3D (`tools/plane3d.py`):
 - narrowbody;
 - widebody;
 - jumbo, with a hump;
 - double-deck superjumbo;
 - high-wing turboprop with a T-tail;
-- business jet with rear engines.
+- business jet with rear engines;
+- light aircraft: high wing, propeller on the nose;
+- fighter: delta wing, bubble canopy, side intakes;
+- military transport with four propellers (C-130, An-32, A400M);
+- military transport with four jets under a high wing (C-17, IL-76);
+- helicopter: see-through main and tail rotors, skids.
 
 Each one is rendered twice, as a big three-quarter view for the B-roll and a small side view for
 the details screen. The renders don't store colours. Each pixel holds a material (body, belly, tail,
@@ -93,8 +98,8 @@ time:
 - the windows light up at night;
 - propellers are drawn see-through.
 
-Light aircraft use the turboprop, fighters the business jet and military transports the widebody.
-Helicopters skip the B-roll, and a small hand-drawn helicopter crosses the details screen instead.
+Small aircraft are scaled up so they fill the B-roll like the airliners do. Military
+airliner conversions (P-8, KC-10, A330 MRTT) use the narrowbody or widebody.
 
 ![planes](designs/broll_planes.png)
 
