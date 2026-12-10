@@ -64,7 +64,10 @@ struct EspClass {
 #define MSBFIRST 1
 #define SPI_MODE0 0
 struct SPISettings { SPISettings(uint32_t, int, int) {} };
+#define HSPI 2
 struct SPIClass {
+  SPIClass(int = 0) {}
+  void begin(int, int, int, int) {}
   void beginTransaction(SPISettings) {}
   void endTransaction() {}
   uint8_t transfer(uint8_t) { return 0; }

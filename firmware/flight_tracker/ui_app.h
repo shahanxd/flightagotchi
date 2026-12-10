@@ -543,26 +543,29 @@ static int16_t bestTwoAvg(int16_t a, int16_t b, int16_t c) {
   return (b + c) / 2;
 }
 
+// Touch sits on its own SPI bus (HSPI), so the display and touch never share wires
+SPIClass touchSPI(HSPI);
+
 // Returns pressure (0 = not touched) and raw x / y (0-4095)
 int readTouchRaw(int16_t &rx, int16_t &ry) {
   if (digitalRead(TOUCH_IRQ) == HIGH) return 0;      // cheap check, no SPI traffic
-  SPI.beginTransaction(SPISettings(2000000, MSBFIRST, SPI_MODE0));
+  touchSPI.beginTransaction(SPISettings(2000000, MSBFIRST, SPI_MODE0));
   digitalWrite(TOUCH_CS, LOW);
-  SPI.transfer(0xB1);
-  int16_t z1 = SPI.transfer16(0xC1) >> 3;
+  touchSPI.transfer(0xB1);
+  int16_t z1 = touchSPI.transfer16(0xC1) >> 3;
   int z = z1 + 4095;
-  int16_t z2 = SPI.transfer16(0x91) >> 3;
+  int16_t z2 = touchSPI.transfer16(0x91) >> 3;
   z -= z2;
   int16_t d[6];
-  SPI.transfer16(0x91);                               // first reading is noisy
-  d[0] = SPI.transfer16(0xD1) >> 3;
-  d[1] = SPI.transfer16(0x91) >> 3;
-  d[2] = SPI.transfer16(0xD1) >> 3;
-  d[3] = SPI.transfer16(0x91) >> 3;
-  d[4] = SPI.transfer16(0xD0) >> 3;                   // last one powers down
-  d[5] = SPI.transfer16(0) >> 3;
+  touchSPI.transfer16(0x91);                               // first reading is noisy
+  d[0] = touchSPI.transfer16(0xD1) >> 3;
+  d[1] = touchSPI.transfer16(0x91) >> 3;
+  d[2] = touchSPI.transfer16(0xD1) >> 3;
+  d[3] = touchSPI.transfer16(0x91) >> 3;
+  d[4] = touchSPI.transfer16(0xD0) >> 3;                   // last one powers down
+  d[5] = touchSPI.transfer16(0) >> 3;
   digitalWrite(TOUCH_CS, HIGH);
-  SPI.endTransaction();
+  touchSPI.endTransaction();
   if (z < 300) return 0;
   rx = bestTwoAvg(d[0], d[2], d[4]);
   ry = bestTwoAvg(d[1], d[3], d[5]);

@@ -1,15 +1,17 @@
 /*
-  FLIGHTAGOTCHI - pixel-art desk flight tracker  (v0.11.0)
+  FLIGHTAGOTCHI - pixel-art desk flight tracker  (v0.11.1)
   ESP32 + 2.8" ILI9341 (with XPT2046 touch) + low-trigger buzzer + 2 buttons
 
   ---------------- WIRING ----------------
     Display VCC -> 3V3   GND -> GND   CS -> D15   RESET -> D4   DC -> D2
             SDI -> D23   SCK -> D18   LED -> 3V3 (always on)
             SDO -> nothing (would clash with the touch chip on D19)
-    Touch   T_CLK -> D18   T_DIN -> D23   T_DO -> D19   T_CS -> D22   T_IRQ -> D27
-    Buzzer  VCC -> 3V3   I/O -> D21   GND -> GND
-    Button A (left)  : one leg -> D16 (RX2), other leg -> GND
-    Button B (right) : one leg -> D17 (TX2), other leg -> GND
+    Touch   T_CLK -> D14   T_DIN -> D13   T_DO -> D19   T_CS -> D22   T_IRQ -> D27
+            (own SPI bus, so no ESP32 pin feeds two wires)
+    Buzzer  VCC -> 3V3   I/O -> D21   GND -> the second GND pin
+    Button A (left)  : one leg -> D16 (RX2), other leg -> D25 (held LOW as its ground)
+    Button B (right) : one leg -> D17 (TX2), other leg -> D26 (held LOW as its ground)
+    Only 3V3 is shared: display VCC + display LED + buzzer VCC (one 3-way wire)
 
   ---------------- BUTTONS ----------------
     A tap          : next nearby plane
@@ -1094,12 +1096,17 @@ void setup() {
   Serial.begin(115200);
   pinMode(BUZZER, OUTPUT);
   digitalWrite(BUZZER, HIGH);
+  pinMode(BTN_A_GND, OUTPUT);
+  digitalWrite(BTN_A_GND, LOW);
+  pinMode(BTN_B_GND, OUTPUT);
+  digitalWrite(BTN_B_GND, LOW);
   pinMode(BTN_A, INPUT_PULLUP);
   pinMode(BTN_B, INPUT_PULLUP);
   pinMode(BOOT_BTN, INPUT_PULLUP);
   pinMode(TOUCH_CS, OUTPUT);
   digitalWrite(TOUCH_CS, HIGH);         // keep the touch chip off the bus until we ask
   pinMode(TOUCH_IRQ, INPUT_PULLUP);
+  touchSPI.begin(TOUCH_CLK, TOUCH_DO, TOUCH_DIN, -1);
 
   soundBegin();
 

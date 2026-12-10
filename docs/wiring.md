@@ -1,25 +1,25 @@
 # Wiring
 
-All grounds go to a common GND rail. Everything runs from the ESP32's 3V3 pin.
+Every wire is a plain female-to-female jumper from one ESP32 pin to one part pin, except one 3-way wire on 3V3 (see the end). No breadboard and no soldering needed.
 
 ## Display (ILI9341 + XPT2046 touch)
 
-The display and the touch chip share one SPI bus (SCK / MOSI / MISO). Each has its own CS pin.
+The display and the touch chip each get their own SPI pins, so no ESP32 pin has to feed two wires.
 
 | Display pin | ESP32 | Notes |
 |---|---|---|
-| VCC | 3V3 | |
-| GND | GND | |
+| VCC | 3V3 | via the 3-way 3V3 wire |
+| GND | GND (pin next to VIN) | |
 | CS | D15 | |
 | RESET | D4 | |
 | DC | D2 | |
 | SDI (MOSI) | D23 | |
 | SCK | D18 | |
-| LED | 3V3 | backlight always on (no brightness control by design) |
+| LED | 3V3 | via the 3-way 3V3 wire; backlight always on |
 | SDO (MISO) | **not connected** | some boards don't release this line and would clash with touch |
-| T_CLK | D18 | shared with SCK |
+| T_CLK | D14 | |
 | T_CS | D22 | |
-| T_DIN | D23 | shared with SDI |
+| T_DIN | D13 | |
 | T_DO | D19 | |
 | T_IRQ | D27 | goes LOW while the screen is pressed |
 
@@ -27,25 +27,25 @@ The display and the touch chip share one SPI bus (SCK / MOSI / MISO). Each has i
 
 | Buzzer | ESP32 |
 |---|---|
-| VCC | 3V3 |
+| VCC | 3V3 (via the 3-way 3V3 wire) |
 | I/O | D21 |
-| GND | GND |
+| GND | GND (the second GND pin, next to 3V3) |
 
 ## Buttons (4-pin 12 mm tactile)
 
-Each button connects a GPIO to GND. The firmware uses the internal pull-ups, so no resistors are needed.
+Each button connects an input pin to a pin the firmware holds LOW, which acts as that button's own ground. The ESP32 only has two GND pins, so this saves splitting them. The internal pull-ups mean no resistors are needed.
 
 | Button | Pin A | Pin B |
 |---|---|---|
-| Left (A) | D16 | GND |
-| Right (B) | D17 | GND |
+| Left (A) | D16 | D25 |
+| Right (B) | D17 | D26 |
 
 The 4 legs are two internally joined pairs. Using two **diagonally opposite** legs
 always works, whichever way the button is turned. To check with a multimeter, find two legs that only beep while the button is pressed.
 
 ## Free pins (for later)
 
-D5, D13, D14, D25, D26, D32, D33, D34*, D35* (*input only)
+D5, D32, D33, D34*, D35* (*input only)
 
 ## Notes for the final build
 
@@ -58,15 +58,15 @@ D5, D13, D14, D25, D26, D32, D33, D34*, D35* (*input only)
 - The display speed is a setting on the web page ("Display speed MHz"). Once the case is closed, try 20 and then 27.
   If the screen glitches or goes white, go back to 10.
 
-## Two wires on one pin (D18 and D23)
+## The one split: 3V3 to three places
 
-Touch shares the clock (D18) and data (D23) lines with the display, so each of those ESP32
-pins feeds two wires. You can't stack two female jumpers on one pin. Options:
+The ESP32 has one 3V3 pin, and three things need it: display VCC, display LED and buzzer VCC. Make one 3-way jumper:
 
-| Option | Cost | Notes |
-|---|---|---|
-| **170-point mini breadboard** (SYB-170) | about Rs 20 | Recommended. Adhesive back, fits in the case. One male-to-female jumper from each ESP32 pin into a row, then two jumpers from that row to the display. Also gives spare GND / 3V3 rows. Sold by Robu.in, Robocraze, Quartz Components and similar shops. |
-| ESP32 30-pin expansion / breakout board | Rs 120-270 | Screw terminals and extra GND / 3V3 pins. Check it matches the 30-pin DevKit V1 and really doubles each GPIO. |
-| WAGO 221 lever connectors | about Rs 50 each | Rock solid, but bulky for jumper wires. |
+1. Take four female-to-female jumpers. Cut one end off each, about 5 cm from the plug.
+2. Strip about 1 cm of insulation off each cut end (scissors scored gently, or a blade).
+3. Twist all four bare ends tightly together.
+4. Fold the twist flat along one wire and wrap it well with electrical tape (or heat-shrink).
 
-You'll also want a pack of **10 cm male-to-female jumpers** for the mini breadboard.
+You now have one wire with four plugs: one goes on the ESP32's 3V3 pin, the others on display VCC, display LED and buzzer VCC.
+
+If you'd rather not cut wires, a 170-point mini breadboard (about Rs 20 at a local shop) does the same job: one jumper from 3V3 into a row, three jumpers out of that row.

@@ -2,7 +2,7 @@
 // (tools/sim): pins, settings, plane / route types and the geometry helpers.
 #pragma once
 
-#define FW_VERSION "0.11.0"
+#define FW_VERSION "0.11.1"
 #define HOSTNAME   "skywatch"
 
 // ---------------- Pins ----------------
@@ -11,9 +11,14 @@
 #define TFT_RST   4
 #define TOUCH_CS  22
 #define TOUCH_IRQ 27
+#define TOUCH_CLK 14   // touch has its own SPI bus, so no pin feeds two wires
+#define TOUCH_DIN 13
+#define TOUCH_DO  19
 #define BUZZER   21
 #define BTN_A    16
 #define BTN_B    17
+#define BTN_A_GND 25   // held LOW: a ground pin of its own for each button
+#define BTN_B_GND 26
 #define BOOT_BTN  0
 
 // ---------------- Settings (editable on the web page) ----------------

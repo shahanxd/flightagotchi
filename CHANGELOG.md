@@ -1,5 +1,8 @@
 # Changelog
 
+## 0.11.1
+- No-solder wiring: touch moved to its own pins (T_CLK D14, T_DIN D13) and each button gets its own ground pin (D25, D26), so only 3V3 needs a split. See docs/wiring.md.
+
 ## 0.11.0
 - Five new 3D models: a light aircraft, a fighter, a helicopter, and two military transports (four propellers like the C-130, or four jets like the C-17). Helicopters now get the B-roll too.
 - Military airliner conversions (P-8, KC-10, A330 MRTT) use the narrowbody or widebody.
